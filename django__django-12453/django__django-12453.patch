@@ -1,0 +1,26 @@
+diff --git a/lib/matplotlib/axis.py b/lib/matplotlib/axis.py
+index e6e7e29f11..fbe435be35 100644
+--- a/lib/matplotlib/axis.py
++++ b/lib/matplotlib/axis.py
+@@ -1238,12 +1238,19 @@ class Axis(martist.Artist):
+             self._set_autoscale_on(bool(auto))
+ 
+         if emit:
++            # Process callbacks for this axis
+             self.axes.callbacks.process(f"{name}lim_changed", self.axes)
+             # Call all of the other axes that are shared with this one
+             for other in self._get_shared_axes():
+                 if other is not self.axes:
+-                    other._axis_map[name]._set_lim(
+-                        v0, v1, emit=False, auto=auto)
++                    # Update the shared axis limits directly without recursion
++                    other_axis = other._axis_map[name]
++                    other_axis.set_view_interval(v0, v1, ignore=True)
++                    if auto is not None:
++                        other_axis._set_autoscale_on(bool(auto))
++                    other_axis.stale = True
++                    # Process callbacks for shared axes after updating their limits
++                    other.callbacks.process(f"{name}lim_changed", other)
+                     if other.figure != self.figure:
+                         other.figure.canvas.draw_idle()
+ 

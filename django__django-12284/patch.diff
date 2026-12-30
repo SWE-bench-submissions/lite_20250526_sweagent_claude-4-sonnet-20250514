@@ -1,0 +1,48 @@
+diff --git a/django/db/models/fields/__init__.py b/django/db/models/fields/__init__.py
+index 1a55d3d417..10b7e99bb3 100644
+--- a/django/db/models/fields/__init__.py
++++ b/django/db/models/fields/__init__.py
+@@ -764,10 +764,41 @@ class Field(RegisterLookupMixin):
+             if not getattr(cls, self.attname, None):
+                 setattr(cls, self.attname, self.descriptor_class(self))
+         if self.choices is not None:
+-            if not hasattr(cls, 'get_%s_display' % self.name):
++            method_name = 'get_%s_display' % self.name
++            existing_method = getattr(cls, method_name, None)
++            
++            # Check if we should set/override the method
++            should_set_method = existing_method is None
++            
++            if existing_method is not None:
++                # Check if the existing method is an auto-generated method bound to a 
++                # different field (inherited from parent class). If so, we need to 
++                # override it with a method bound to the current field.
++                # 
++                # Auto-generated methods are partialmethod objects that get converted 
++                # to regular functions when accessed from the class. The original 
++                # partialmethod is stored in the function's closure.
++                try:
++                    if (hasattr(existing_method, '__closure__') and 
++                        existing_method.__closure__ and 
++                        len(existing_method.__closure__) > 0):
++                        
++                        # Get the partialmethod from the closure
++                        partial_method = existing_method.__closure__[0].cell_contents
++                        if (hasattr(partial_method, 'keywords') and 
++                            'field' in partial_method.keywords):
++                            existing_field = partial_method.keywords['field']
++                            # Override if it's bound to a different field
++                            should_set_method = existing_field is not self
++                except (AttributeError, IndexError, TypeError):
++                    # If we can't inspect the closure properly, don't override
++                    # This preserves user-defined methods
++                    should_set_method = False
++            
++            if should_set_method:
+                 setattr(
+                     cls,
+-                    'get_%s_display' % self.name,
++                    method_name,
+                     partialmethod(cls._get_FIELD_display, field=self),
+                 )
+ 

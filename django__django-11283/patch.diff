@@ -1,0 +1,44 @@
+diff --git a/django/contrib/auth/migrations/0011_update_proxy_permissions.py b/django/contrib/auth/migrations/0011_update_proxy_permissions.py
+index 0e66649695..31fddcf5e9 100644
+--- a/django/contrib/auth/migrations/0011_update_proxy_permissions.py
++++ b/django/contrib/auth/migrations/0011_update_proxy_permissions.py
+@@ -17,17 +17,35 @@ def update_proxy_model_permissions(apps, schema_editor, reverse=False):
+             '%s_%s' % (action, opts.model_name)
+             for action in opts.default_permissions
+         ]
+-        permissions_query = Q(codename__in=proxy_default_permissions_codenames)
++        # Collect all codenames for this proxy model
++        all_codenames = proxy_default_permissions_codenames[:]
+         for codename, name in opts.permissions:
+-            permissions_query = permissions_query | Q(codename=codename, name=name)
++            all_codenames.append(codename)
++        
++        permissions_query = Q(codename__in=all_codenames)
+         concrete_content_type = ContentType.objects.get_for_model(Model, for_concrete_model=True)
+         proxy_content_type = ContentType.objects.get_for_model(Model, for_concrete_model=False)
+         old_content_type = proxy_content_type if reverse else concrete_content_type
+         new_content_type = concrete_content_type if reverse else proxy_content_type
+-        Permission.objects.filter(
++        
++        # Get the permissions that need to be updated
++        permissions_to_update = Permission.objects.filter(
+             permissions_query,
+             content_type=old_content_type,
+-        ).update(content_type=new_content_type)
++        )
++        
++        # Check if any permissions with the same codename already exist for the new content type
++        # If they do, we need to delete them first to avoid unique constraint violations
++        conflicting_permissions = Permission.objects.filter(
++            permissions_query,
++            content_type=new_content_type,
++        )
++        
++        # Delete conflicting permissions
++        conflicting_permissions.delete()
++        
++        # Now update the permissions to use the new content type
++        permissions_to_update.update(content_type=new_content_type)
+ 
+ 
+ def revert_proxy_model_permissions(apps, schema_editor):

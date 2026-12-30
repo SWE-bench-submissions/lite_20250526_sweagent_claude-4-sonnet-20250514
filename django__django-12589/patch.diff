@@ -1,0 +1,34 @@
+diff --git a/django/db/models/expressions.py b/django/db/models/expressions.py
+index 84960d77e1..fd2382b9da 100644
+--- a/django/db/models/expressions.py
++++ b/django/db/models/expressions.py
+@@ -823,6 +823,7 @@ class Ref(Expression):
+         return [self]
+ 
+ 
++
+ class ExpressionList(Func):
+     """
+     An expression containing multiple expressions. Can be used to provide a
+diff --git a/django/db/models/sql/compiler.py b/django/db/models/sql/compiler.py
+index 63ca817355..b35502cb94 100644
+--- a/django/db/models/sql/compiler.py
++++ b/django/db/models/sql/compiler.py
+@@ -133,7 +133,16 @@ class SQLCompiler:
+         expressions = self.collapse_group_by(expressions, having_group_by)
+ 
+         for expr in expressions:
+-            sql, params = self.compile(expr)
++            # For subquery references in GROUP BY, use the full subquery expression
++            # to avoid ambiguity when there are JOINs that might introduce columns
++            # with the same name as the alias.
++            if (hasattr(expr, 'source') and 
++                hasattr(expr.source, '__class__') and
++                expr.source.__class__.__name__ == 'Subquery' and
++                getattr(self.connection.features, 'supports_subqueries_in_group_by', True)):
++                sql, params = self.compile(expr.source)
++            else:
++                sql, params = self.compile(expr)
+             params_hash = make_hashable(params)
+             if (sql, params_hash) not in seen:
+                 result.append((sql, params))

@@ -1,0 +1,834 @@
+diff --git a/check_fix.py b/check_fix.py
+new file mode 100644
+index 0000000000..45cc4b340b
+--- /dev/null
++++ b/check_fix.py
+@@ -0,0 +1,14 @@
++import os
++print("File exists:", os.path.exists('/testbed/django/utils/autoreload.py'))
++
++with open('/testbed/django/utils/autoreload.py', 'r') as f:
++    content = f.read()
++    
++if 'embedded null' in content:
++    print("Fix is present in the file")
++else:
++    print("Fix is NOT present in the file")
++    
++# Count occurrences
++count = content.count('except ValueError:')
++print(f"Number of 'except ValueError:' clauses: {count}")
+\ No newline at end of file
+diff --git a/django/utils/autoreload.py b/django/utils/autoreload.py
+index 25c3b44250..64810bd231 100644
+--- a/django/utils/autoreload.py
++++ b/django/utils/autoreload.py
+@@ -143,6 +143,14 @@ def iter_modules_and_files(modules, extra_files):
+             # The module could have been removed, don't fail loudly if this
+             # is the case.
+             continue
++        except ValueError:
++            # ValueError can be raised when the path contains embedded null
++            # bytes, which can happen with corrupted symlinks or mount points.
++            continue
++        except ValueError:
++            # ValueError can be raised when the path contains embedded null
++            # bytes, which can happen with corrupted symlinks or mount points.
++            continue
+         results.add(resolved_path)
+     return frozenset(results)
+ 
+@@ -189,6 +197,14 @@ def sys_path_directories():
+             resolved_path = path.resolve(strict=True).absolute()
+         except FileNotFoundError:
+             continue
++        except ValueError:
++            # ValueError can be raised when the path contains embedded null
++            # bytes, which can happen with corrupted symlinks or mount points.
++            continue
++        except ValueError:
++            # ValueError can be raised when the path contains embedded null
++            # bytes, which can happen with corrupted symlinks or mount points.
++            continue
+         # If the path is a file (like a zip file), watch the parent directory.
+         if resolved_path.is_file():
+             yield resolved_path.parent
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 0000000000..30670557c4
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,60 @@
++#!/usr/bin/env python3
++
++"""
++Script to reproduce the "ValueError: embedded null byte" issue.
++This simulates the scenario where a path contains a null byte.
++"""
++
++import os
++import tempfile
++from pathlib import Path
++from django.utils.autoreload import iter_modules_and_files
++
++def test_null_byte_in_path():
++    """Test what happens when we have a null byte in a path."""
++    
++    # Create a temporary directory
++    with tempfile.TemporaryDirectory() as temp_dir:
++        # Create a file with a null byte in the name (this might not work on all systems)
++        try:
++            # Try to create a symlink with a problematic target
++            bad_path = os.path.join(temp_dir, "bad_file\x00.py")
++            good_path = os.path.join(temp_dir, "good_file.py")
++            
++            # Create a good file first
++            with open(good_path, 'w') as f:
++                f.write("# test file")
++            
++            # Try to create a symlink with null byte (this simulates the issue)
++            try:
++                os.symlink(bad_path, os.path.join(temp_dir, "bad_link.py"))
++                print("Created symlink with null byte target")
++                
++                # Now try to resolve it using pathlib
++                link_path = Path(os.path.join(temp_dir, "bad_link.py"))
++                print(f"Trying to resolve: {link_path}")
++                resolved = link_path.resolve()
++                print(f"Resolved to: {resolved}")
++                
++            except (OSError, ValueError) as e:
++                print(f"Error creating/resolving symlink: {e}")
++                
++        except Exception as e:
++            print(f"Error in test: {e}")
++
++def test_pathlib_resolve_with_null_byte():
++    """Direct test of pathlib resolve with null byte."""
++    try:
++        # This should trigger the ValueError
++        path = Path("/some/path/with\x00null/byte")
++        resolved = path.resolve()
++        print(f"Unexpectedly resolved: {resolved}")
++    except ValueError as e:
++        print(f"Got expected ValueError: {e}")
++    except Exception as e:
++        print(f"Got unexpected error: {e}")
++
++if __name__ == "__main__":
++    print("Testing null byte issue reproduction...")
++    test_null_byte_in_path()
++    test_pathlib_resolve_with_null_byte()
+\ No newline at end of file
+diff --git a/simple_test.py b/simple_test.py
+new file mode 100644
+index 0000000000..72fabc2944
+--- /dev/null
++++ b/simple_test.py
+@@ -0,0 +1,23 @@
++#!/usr/bin/env python3
++
++import sys
++sys.path.insert(0, '/testbed')
++
++from django.utils.autoreload import iter_modules_and_files
++from types import ModuleType
++
++# Test with null byte
++bad_module = ModuleType('bad_module')
++bad_module.__spec__ = type('MockSpec', (), {
++    'has_location': True,
++    'loader': None,
++    'origin': "/some/path/with\x00null/byte.py"
++})()
++bad_module.__name__ = 'bad_module'
++
++try:
++    result = iter_modules_and_files((bad_module,), frozenset())
++    print("SUCCESS: No exception thrown")
++    print(f"Result: {result}")
++except Exception as e:
++    print(f"FAILED: {type(e).__name__}: {e}")
+\ No newline at end of file
+diff --git a/test_autoreload_null_byte.py b/test_autoreload_null_byte.py
+new file mode 100644
+index 0000000000..8a6053ad11
+--- /dev/null
++++ b/test_autoreload_null_byte.py
+@@ -0,0 +1,96 @@
++#!/usr/bin/env python3
++
++"""
++Test script to reproduce the autoreload null byte issue and test the fix.
++"""
++
++import sys
++import tempfile
++import os
++from pathlib import Path
++from types import ModuleType
++
++# Add the testbed to the path so we can import Django
++sys.path.insert(0, '/testbed')
++
++from django.utils.autoreload import iter_modules_and_files
++
++def create_mock_module_with_null_byte_path():
++    """Create a mock module that has a path with null byte."""
++    
++    # Create a mock module
++    mock_module = ModuleType('test_module')
++    
++    # Create a mock spec with a problematic origin
++    class MockSpec:
++        def __init__(self):
++            self.has_location = True
++            self.loader = None
++            self.origin = "/some/path/with\x00null/byte.py"
++    
++    mock_module.__spec__ = MockSpec()
++    mock_module.__name__ = 'test_module'
++    
++    return mock_module
++
++def test_iter_modules_and_files_with_null_byte():
++    """Test iter_modules_and_files with a module that has null byte in path."""
++    
++    print("Testing iter_modules_and_files with null byte in module path...")
++    
++    # Create a mock module with null byte in path
++    mock_module = create_mock_module_with_null_byte_path()
++    
++    try:
++        # This should trigger the ValueError: embedded null byte
++        result = iter_modules_and_files((mock_module,), frozenset())
++        print(f"Unexpectedly succeeded: {result}")
++        return False
++    except ValueError as e:
++        if "embedded null byte" in str(e):
++            print(f"Got expected ValueError: {e}")
++            return True
++        else:
++            print(f"Got unexpected ValueError: {e}")
++            return False
++    except Exception as e:
++        print(f"Got unexpected error: {e}")
++        return False
++
++def test_with_extra_files_null_byte():
++    """Test iter_modules_and_files with extra files containing null byte."""
++    
++    print("Testing iter_modules_and_files with null byte in extra files...")
++    
++    # Create extra files with null byte
++    extra_files = frozenset(["/some/path/with\x00null/byte.py"])
++    
++    try:
++        # This should trigger the ValueError: embedded null byte
++        result = iter_modules_and_files((), extra_files)
++        print(f"Unexpectedly succeeded: {result}")
++        return False
++    except ValueError as e:
++        if "embedded null byte" in str(e):
++            print(f"Got expected ValueError: {e}")
++            return True
++        else:
++            print(f"Got unexpected ValueError: {e}")
++            return False
++    except Exception as e:
++        print(f"Got unexpected error: {e}")
++        return False
++
++if __name__ == "__main__":
++    print("Testing Django autoreload null byte issue...")
++    
++    # Test with module path containing null byte
++    test1_result = test_iter_modules_and_files_with_null_byte()
++    
++    # Test with extra files containing null byte
++    test2_result = test_with_extra_files_null_byte()
++    
++    if test1_result and test2_result:
++        print("\nBoth tests reproduced the issue successfully!")
++    else:
++        print("\nFailed to reproduce the issue.")
+\ No newline at end of file
+diff --git a/test_direct_pathlib.py b/test_direct_pathlib.py
+new file mode 100644
+index 0000000000..bcd65c6ab6
+--- /dev/null
++++ b/test_direct_pathlib.py
+@@ -0,0 +1,57 @@
++#!/usr/bin/env python3
++
++"""
++Direct test of pathlib resolve with null byte to understand the issue.
++"""
++
++from pathlib import Path
++
++def test_pathlib_resolve_null_byte():
++    """Test pathlib resolve with null byte."""
++    
++    # Test different scenarios
++    test_paths = [
++        "/some/path/with\x00null/byte.py",
++        "/Users\x00",
++        "/Users/test\x00file.py",
++    ]
++    
++    for test_path in test_paths:
++        print(f"\nTesting path: {repr(test_path)}")
++        try:
++            path = Path(test_path)
++            print(f"Created Path object: {path}")
++            
++            # This should trigger the ValueError
++            resolved = path.resolve()
++            print(f"Resolved to: {resolved}")
++            
++        except ValueError as e:
++            print(f"Got ValueError: {e}")
++        except Exception as e:
++            print(f"Got other error: {type(e).__name__}: {e}")
++
++def test_pathlib_resolve_strict():
++    """Test pathlib resolve with strict=True and null byte."""
++    
++    test_path = "/some/path/with\x00null/byte.py"
++    print(f"\nTesting path with strict=True: {repr(test_path)}")
++    
++    try:
++        path = Path(test_path)
++        print(f"Created Path object: {path}")
++        
++        # This should trigger the ValueError
++        resolved = path.resolve(strict=True)
++        print(f"Resolved to: {resolved}")
++        
++    except ValueError as e:
++        print(f"Got ValueError: {e}")
++    except FileNotFoundError as e:
++        print(f"Got FileNotFoundError: {e}")
++    except Exception as e:
++        print(f"Got other error: {type(e).__name__}: {e}")
++
++if __name__ == "__main__":
++    test_pathlib_resolve_null_byte()
++    test_pathlib_resolve_strict()
+\ No newline at end of file
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 0000000000..498552c36a
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,172 @@
++#!/usr/bin/env python3
++
++"""
++Test edge cases for the null byte fix.
++"""
++
++import sys
++import tempfile
++import os
++from pathlib import Path
++from types import ModuleType
++
++# Add the testbed to the path so we can import Django
++sys.path.insert(0, '/testbed')
++
++from django.utils.autoreload import iter_modules_and_files, sys_path_directories
++
++def test_mixed_good_and_bad_paths():
++    """Test that good paths still work when mixed with bad paths."""
++    
++    print("Testing mixed good and bad paths...")
++    
++    # Create a real module
++    real_module = ModuleType('real_module')
++    real_module.__spec__ = type('MockSpec', (), {
++        'has_location': True,
++        'loader': None,
++        'origin': __file__  # Use this file as a real path
++    })()
++    real_module.__name__ = 'real_module'
++    
++    # Create a bad module
++    bad_module = ModuleType('bad_module')
++    bad_module.__spec__ = type('MockSpec', (), {
++        'has_location': True,
++        'loader': None,
++        'origin': "/some/path/with\x00null/byte.py"
++    })()
++    bad_module.__name__ = 'bad_module'
++    
++    try:
++        result = iter_modules_and_files((real_module, bad_module), frozenset())
++        print(f"Success! Found {len(result)} valid paths")
++        
++        # Check that the real file is in the result
++        real_path = Path(__file__).resolve()
++        if real_path in result:
++            print("Real file correctly included in result")
++            return True
++        else:
++            print("Real file missing from result")
++            return False
++            
++    except Exception as e:
++        print(f"Failed with error: {type(e).__name__}: {e}")
++        return False
++
++def test_empty_filename():
++    """Test that empty filenames are handled correctly."""
++    
++    print("Testing empty filenames...")
++    
++    try:
++        # Test with empty string and None
++        result = iter_modules_and_files((), frozenset(['', None, '/valid/path.py']))
++        print(f"Success! Result: {result}")
++        return True
++    except Exception as e:
++        print(f"Failed with error: {type(e).__name__}: {e}")
++        return False
++
++def test_multiple_null_bytes():
++    """Test paths with multiple null bytes."""
++    
++    print("Testing multiple null bytes...")
++    
++    bad_module = ModuleType('bad_module')
++    bad_module.__spec__ = type('MockSpec', (), {
++        'has_location': True,
++        'loader': None,
++        'origin': "/some\x00path/with\x00multiple\x00null/bytes.py"
++    })()
++    bad_module.__name__ = 'bad_module'
++    
++    try:
++        result = iter_modules_and_files((bad_module,), frozenset())
++        print(f"Success! Result: {result}")
++        return True
++    except Exception as e:
++        print(f"Failed with error: {type(e).__name__}: {e}")
++        return False
++
++def test_null_byte_at_different_positions():
++    """Test null bytes at different positions in the path."""
++    
++    print("Testing null bytes at different positions...")
++    
++    test_paths = [
++        "\x00/path/file.py",  # At start
++        "/path\x00/file.py",  # In middle
++        "/path/file.py\x00",  # At end
++        "/\x00",              # Just after root
++    ]
++    
++    for i, bad_path in enumerate(test_paths):
++        bad_module = ModuleType(f'bad_module_{i}')
++        bad_module.__spec__ = type('MockSpec', (), {
++            'has_location': True,
++            'loader': None,
++            'origin': bad_path
++        })()
++        bad_module.__name__ = f'bad_module_{i}'
++        
++        try:
++            result = iter_modules_and_files((bad_module,), frozenset())
++            print(f"Path {i} handled successfully")
++        except Exception as e:
++            print(f"Path {i} failed: {type(e).__name__}: {e}")
++            return False
++    
++    return True
++
++def test_sys_path_edge_cases():
++    """Test sys_path_directories with edge cases."""
++    
++    print("Testing sys_path_directories edge cases...")
++    
++    original_sys_path = sys.path[:]
++    
++    try:
++        # Add various problematic paths
++        sys.path.extend([
++            "/path/with\x00null/byte",
++            "",  # Empty string
++            "/nonexistent/path",
++            "/another\x00null/path",
++        ])
++        
++        result = list(sys_path_directories())
++        print(f"Success! Found {len(result)} valid directories")
++        return True
++        
++    except Exception as e:
++        print(f"Failed with error: {type(e).__name__}: {e}")
++        return False
++    finally:
++        sys.path[:] = original_sys_path
++
++if __name__ == "__main__":
++    print("Testing edge cases for null byte fix...")
++    
++    tests = [
++        test_mixed_good_and_bad_paths,
++        test_empty_filename,
++        test_multiple_null_bytes,
++        test_null_byte_at_different_positions,
++        test_sys_path_edge_cases,
++    ]
++    
++    results = []
++    for test in tests:
++        print(f"\n--- {test.__name__} ---")
++        results.append(test())
++    
++    print(f"\n--- Summary ---")
++    for i, (test, result) in enumerate(zip(tests, results)):
++        print(f"{test.__name__}: {'PASS' if result else 'FAIL'}")
++    
++    if all(results):
++        print("\nAll edge case tests passed!")
++    else:
++        print("\nSome edge case tests failed.")
+\ No newline at end of file
+diff --git a/test_fix.py b/test_fix.py
+new file mode 100644
+index 0000000000..c3f86d5b5f
+--- /dev/null
++++ b/test_fix.py
+@@ -0,0 +1,157 @@
++#!/usr/bin/env python3
++
++"""
++Test script to verify that the fix for the null byte issue works.
++"""
++
++import sys
++import tempfile
++import os
++from pathlib import Path
++from types import ModuleType
++
++# Add the testbed to the path so we can import Django
++sys.path.insert(0, '/testbed')
++
++from django.utils.autoreload import iter_modules_and_files, sys_path_directories
++
++def create_mock_module_with_null_byte_path():
++    """Create a mock module that has a path with null byte."""
++    
++    # Create a mock module
++    mock_module = ModuleType('test_module')
++    
++    # Create a mock spec with a problematic origin
++    class MockSpec:
++        def __init__(self):
++            self.has_location = True
++            self.loader = None
++            self.origin = "/some/path/with\x00null/byte.py"
++    
++    mock_module.__spec__ = MockSpec()
++    mock_module.__name__ = 'test_module'
++    
++    return mock_module
++
++def test_iter_modules_and_files_with_null_byte():
++    """Test iter_modules_and_files with a module that has null byte in path."""
++    
++    print("Testing iter_modules_and_files with null byte in module path...")
++    
++    # Create a mock module with null byte in path
++    mock_module = create_mock_module_with_null_byte_path()
++    
++    try:
++        # This should now handle the ValueError gracefully
++        result = iter_modules_and_files((mock_module,), frozenset())
++        print(f"Success! Result: {result}")
++        return True
++    except ValueError as e:
++        if "embedded null byte" in str(e):
++            print(f"Fix failed - still getting ValueError: {e}")
++            return False
++        else:
++            print(f"Got unexpected ValueError: {e}")
++            return False
++    except Exception as e:
++        print(f"Got unexpected error: {type(e).__name__}: {e}")
++        return False
++
++def test_with_extra_files_null_byte():
++    """Test iter_modules_and_files with extra files containing null byte."""
++    
++    print("Testing iter_modules_and_files with null byte in extra files...")
++    
++    # Create extra files with null byte
++    extra_files = frozenset(["/some/path/with\x00null/byte.py"])
++    
++    try:
++        # This should now handle the ValueError gracefully
++        result = iter_modules_and_files((), extra_files)
++        print(f"Success! Result: {result}")
++        return True
++    except ValueError as e:
++        if "embedded null byte" in str(e):
++            print(f"Fix failed - still getting ValueError: {e}")
++            return False
++        else:
++            print(f"Got unexpected ValueError: {e}")
++            return False
++    except Exception as e:
++        print(f"Got unexpected error: {type(e).__name__}: {e}")
++        return False
++
++def test_sys_path_directories_with_null_byte():
++    """Test sys_path_directories with null byte in sys.path."""
++    
++    print("Testing sys_path_directories with null byte in sys.path...")
++    
++    # Temporarily add a path with null byte to sys.path
++    original_sys_path = sys.path[:]
++    sys.path.append("/some/path/with\x00null/byte")
++    
++    try:
++        # This should now handle the ValueError gracefully
++        result = list(sys_path_directories())
++        print(f"Success! Result length: {len(result)}")
++        return True
++    except ValueError as e:
++        if "embedded null byte" in str(e):
++            print(f"Fix failed - still getting ValueError: {e}")
++            return False
++        else:
++            print(f"Got unexpected ValueError: {e}")
++            return False
++    except Exception as e:
++        print(f"Got unexpected error: {type(e).__name__}: {e}")
++        return False
++    finally:
++        # Restore original sys.path
++        sys.path[:] = original_sys_path
++
++def test_direct_path_resolve():
++    """Test direct Path.resolve() with null byte to confirm the issue exists."""
++    
++    print("Testing direct Path.resolve() with null byte...")
++    
++    try:
++        path = Path("/some/path/with\x00null/byte.py")
++        resolved = path.resolve()
++        print(f"Unexpected success: {resolved}")
++        return False
++    except ValueError as e:
++        if "embedded null byte" in str(e):
++            print(f"Confirmed - direct resolve still throws ValueError: {e}")
++            return True
++        else:
++            print(f"Got unexpected ValueError: {e}")
++            return False
++    except Exception as e:
++        print(f"Got unexpected error: {type(e).__name__}: {e}")
++        return False
++
++if __name__ == "__main__":
++    print("Testing Django autoreload null byte fix...")
++    
++    # First confirm the issue still exists at the pathlib level
++    direct_test = test_direct_path_resolve()
++    
++    # Test with module path containing null byte
++    test1_result = test_iter_modules_and_files_with_null_byte()
++    
++    # Test with extra files containing null byte
++    test2_result = test_with_extra_files_null_byte()
++    
++    # Test with sys.path containing null byte
++    test3_result = test_sys_path_directories_with_null_byte()
++    
++    print(f"\nResults:")
++    print(f"Direct pathlib test (should fail): {'PASS' if direct_test else 'FAIL'}")
++    print(f"iter_modules_and_files with module null byte: {'PASS' if test1_result else 'FAIL'}")
++    print(f"iter_modules_and_files with extra files null byte: {'PASS' if test2_result else 'FAIL'}")
++    print(f"sys_path_directories with null byte: {'PASS' if test3_result else 'FAIL'}")
++    
++    if direct_test and test1_result and test2_result and test3_result:
++        print("\nAll tests passed! The fix is working correctly.")
++    else:
++        print("\nSome tests failed. The fix may not be complete.")
+\ No newline at end of file
+diff --git a/test_os_readlink.py b/test_os_readlink.py
+new file mode 100644
+index 0000000000..f46dcbbcff
+--- /dev/null
++++ b/test_os_readlink.py
+@@ -0,0 +1,63 @@
++#!/usr/bin/env python3
++
++"""
++Test os.readlink with null byte to understand the exact issue.
++"""
++
++import os
++import tempfile
++from pathlib import Path
++
++def test_os_readlink_null_byte():
++    """Test os.readlink behavior with null bytes."""
++    
++    # Test what happens when we call os.readlink on a path with null byte
++    test_path = "/some/path\x00"
++    
++    try:
++        result = os.readlink(test_path)
++        print(f"os.readlink succeeded: {result}")
++    except ValueError as e:
++        print(f"os.readlink got ValueError: {e}")
++        return True
++    except OSError as e:
++        print(f"os.readlink got OSError: {e}")
++    except Exception as e:
++        print(f"os.readlink got other error: {type(e).__name__}: {e}")
++    
++    return False
++
++def create_problematic_symlink():
++    """Try to create a symlink that might cause issues."""
++    
++    with tempfile.TemporaryDirectory() as temp_dir:
++        print(f"Working in temp dir: {temp_dir}")
++        
++        # Create a regular file first
++        target_file = os.path.join(temp_dir, "target.py")
++        with open(target_file, 'w') as f:
++            f.write("# test file")
++        
++        # Create a symlink to it
++        symlink_path = os.path.join(temp_dir, "link.py")
++        os.symlink(target_file, symlink_path)
++        
++        print(f"Created symlink: {symlink_path} -> {target_file}")
++        
++        # Now manually corrupt the symlink by writing null bytes
++        # This is a bit tricky and system-dependent
++        
++        # Let's just test the pathlib resolve on the good symlink first
++        path = Path(symlink_path)
++        try:
++            resolved = path.resolve(strict=True)
++            print(f"Resolved symlink: {resolved}")
++        except Exception as e:
++            print(f"Error resolving symlink: {type(e).__name__}: {e}")
++
++if __name__ == "__main__":
++    print("Testing os.readlink with null byte...")
++    test_os_readlink_null_byte()
++    
++    print("\nTesting symlink creation and resolution...")
++    create_problematic_symlink()
+\ No newline at end of file
+diff --git a/test_realistic_scenario.py b/test_realistic_scenario.py
+new file mode 100644
+index 0000000000..e838dfe39f
+--- /dev/null
++++ b/test_realistic_scenario.py
+@@ -0,0 +1,95 @@
++#!/usr/bin/env python3
++
++"""
++Test a more realistic scenario where a symlink exists but points to a path with null byte.
++"""
++
++import os
++import tempfile
++from pathlib import Path
++
++def test_symlink_with_null_byte_target():
++    """Test symlink pointing to a path with null byte."""
++    
++    with tempfile.TemporaryDirectory() as temp_dir:
++        print(f"Working in temp dir: {temp_dir}")
++        
++        # Create a symlink that points to a path with null byte
++        symlink_path = os.path.join(temp_dir, "test_symlink.py")
++        target_path = "/nonexistent/path/with\x00null/byte.py"
++        
++        try:
++            os.symlink(target_path, symlink_path)
++            print(f"Created symlink: {symlink_path} -> {target_path}")
++            
++            # Now try to resolve it
++            path = Path(symlink_path)
++            print(f"Path object: {path}")
++            print(f"Path exists: {path.exists()}")
++            print(f"Path is symlink: {path.is_symlink()}")
++            
++            # This should trigger the ValueError when it tries to resolve the symlink
++            try:
++                resolved = path.resolve(strict=True)
++                print(f"Resolved to: {resolved}")
++            except ValueError as e:
++                print(f"Got ValueError during resolve: {e}")
++                return True
++            except FileNotFoundError as e:
++                print(f"Got FileNotFoundError during resolve: {e}")
++                return False
++            except Exception as e:
++                print(f"Got other error during resolve: {type(e).__name__}: {e}")
++                return False
++                
++        except Exception as e:
++            print(f"Error creating symlink: {e}")
++            return False
++    
++    return False
++
++def test_symlink_with_null_byte_target_no_strict():
++    """Test symlink pointing to a path with null byte without strict mode."""
++    
++    with tempfile.TemporaryDirectory() as temp_dir:
++        print(f"\nWorking in temp dir: {temp_dir}")
++        
++        # Create a symlink that points to a path with null byte
++        symlink_path = os.path.join(temp_dir, "test_symlink.py")
++        target_path = "/nonexistent/path/with\x00null/byte.py"
++        
++        try:
++            os.symlink(target_path, symlink_path)
++            print(f"Created symlink: {symlink_path} -> {target_path}")
++            
++            # Now try to resolve it without strict mode
++            path = Path(symlink_path)
++            print(f"Path object: {path}")
++            
++            try:
++                resolved = path.resolve(strict=False)
++                print(f"Resolved to: {resolved}")
++                return False
++            except ValueError as e:
++                print(f"Got ValueError during resolve: {e}")
++                return True
++            except Exception as e:
++                print(f"Got other error during resolve: {type(e).__name__}: {e}")
++                return False
++                
++        except Exception as e:
++            print(f"Error creating symlink: {e}")
++            return False
++    
++    return False
++
++if __name__ == "__main__":
++    print("Testing realistic symlink scenario...")
++    
++    result1 = test_symlink_with_null_byte_target()
++    result2 = test_symlink_with_null_byte_target_no_strict()
++    
++    if result1 or result2:
++        print("\nSuccessfully reproduced the ValueError!")
++    else:
++        print("\nCould not reproduce the ValueError.")
+\ No newline at end of file

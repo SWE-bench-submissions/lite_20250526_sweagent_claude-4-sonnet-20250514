@@ -1,0 +1,31 @@
+diff --git a/lib/mpl_toolkits/mplot3d/art3d.py b/lib/mpl_toolkits/mplot3d/art3d.py
+index 8fe6e7a9c1..80c1e19713 100644
+--- a/lib/mpl_toolkits/mplot3d/art3d.py
++++ b/lib/mpl_toolkits/mplot3d/art3d.py
+@@ -867,10 +867,24 @@ class Poly3DCollection(PolyCollection):
+         self.stale = True
+ 
+     def get_facecolor(self):
+-        return self._facecolors2d
++        # Return 2D projected colors if available, otherwise fall back to 3D colors
++        if hasattr(self, '_facecolors2d'):
++            return self._facecolors2d
++        elif hasattr(self, '_facecolor3d'):
++            return self._facecolor3d
++        else:
++            # Fall back to parent class method if neither 2D nor 3D colors are available
++            return super().get_facecolor()
+ 
+     def get_edgecolor(self):
+-        return self._edgecolors2d
++        # Return 2D projected colors if available, otherwise fall back to 3D colors
++        if hasattr(self, '_edgecolors2d'):
++            return self._edgecolors2d
++        elif hasattr(self, '_edgecolor3d'):
++            return self._edgecolor3d
++        else:
++            # Fall back to parent class method if neither 2D nor 3D colors are available
++            return super().get_edgecolor()
+ 
+ 
+ def poly_collection_2d_to_3d(col, zs=0, zdir='z'):

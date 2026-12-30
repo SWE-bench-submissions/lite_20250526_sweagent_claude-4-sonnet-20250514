@@ -1,0 +1,588 @@
+diff --git a/django/contrib/staticfiles/handlers.py b/django/contrib/staticfiles/handlers.py
+index 711d8864ad..e157bad08e 100644
+--- a/django/contrib/staticfiles/handlers.py
++++ b/django/contrib/staticfiles/handlers.py
+@@ -1,6 +1,8 @@
+ from urllib.parse import urlparse
+ from urllib.request import url2pathname
+ 
++from asgiref.sync import sync_to_async
++
+ from django.conf import settings
+ from django.contrib.staticfiles import utils
+ from django.contrib.staticfiles.views import serve
+@@ -52,6 +54,12 @@ class StaticFilesHandlerMixin:
+         except Http404 as e:
+             return response_for_exception(request, e)
+ 
++    async def get_response_async(self, request):
++        try:
++            return await sync_to_async(self.serve, thread_sensitive=True)(request)
++        except Http404 as e:
++            return await sync_to_async(response_for_exception, thread_sensitive=True)(request, e)
++
+ 
+ class StaticFilesHandler(StaticFilesHandlerMixin, WSGIHandler):
+     """
+diff --git a/reproduce_error.py b/reproduce_error.py
+new file mode 100644
+index 0000000000..371a75688a
+--- /dev/null
++++ b/reproduce_error.py
+@@ -0,0 +1,79 @@
++#!/usr/bin/env python3
++
++import asyncio
++import tempfile
++import os
++from django.conf import settings
++from django.contrib.staticfiles.handlers import ASGIStaticFilesHandler
++from django.http import HttpResponse
++
++# Create a temporary directory for static files
++static_dir = tempfile.mkdtemp()
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=False,  # Set to False to avoid debug pages
++        SECRET_KEY='test-secret-key',
++        STATIC_URL='/static/',
++        STATIC_ROOT=static_dir,
++        STATICFILES_DIRS=[static_dir],
++        USE_TZ=True,
++        MIDDLEWARE=[],
++        ROOT_URLCONF=[],  # Empty list instead of module
++        INSTALLED_APPS=[
++            'django.contrib.staticfiles',
++        ],
++    )
++
++import django
++django.setup()
++
++# Create a test static file
++test_file_path = os.path.join(static_dir, 'test.css')
++with open(test_file_path, 'w') as f:
++    f.write('body { color: red; }')
++
++# Simple ASGI application
++async def simple_app(scope, receive, send):
++    response = HttpResponse("Hello World")
++    await send({
++        'type': 'http.response.start',
++        'status': response.status_code,
++        'headers': [(b'content-type', b'text/html')],
++    })
++    await send({
++        'type': 'http.response.body',
++        'body': response.content,
++    })
++
++# Create the static files handler
++handler = ASGIStaticFilesHandler(simple_app)
++
++# Test scope for a static file request
++scope = {
++    'type': 'http',
++    'method': 'GET',
++    'path': '/static/test.css',
++    'query_string': b'',
++    'headers': [],
++}
++
++async def receive():
++    return {'type': 'http.request', 'body': b'', 'more_body': False}
++
++async def send(message):
++    print(f"Sent: {message}")
++
++async def test():
++    try:
++        await handler(scope, receive, send)
++        print("Success!")
++    except Exception as e:
++        print(f"Error: {e}")
++        import traceback
++        traceback.print_exc()
++
++if __name__ == '__main__':
++    loop = asyncio.get_event_loop()
++    loop.run_until_complete(test())
+\ No newline at end of file
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 0000000000..5af544199e
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,129 @@
++#!/usr/bin/env python3
++
++import asyncio
++import tempfile
++import os
++from django.conf import settings
++from django.contrib.staticfiles.handlers import ASGIStaticFilesHandler
++from django.http import HttpResponse, Http404
++
++# Create a temporary directory for static files
++static_dir = tempfile.mkdtemp()
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=False,
++        SECRET_KEY='test-secret-key',
++        STATIC_URL='/static/',
++        STATIC_ROOT=static_dir,
++        STATICFILES_DIRS=[static_dir],
++        USE_TZ=True,
++        MIDDLEWARE=[],
++        ROOT_URLCONF='test_edge_cases',
++        INSTALLED_APPS=[
++            'django.contrib.staticfiles',
++        ],
++    )
++
++import django
++django.setup()
++
++# Add URL patterns to avoid URLconf errors
++urlpatterns = []
++
++# Create a test static file
++test_file_path = os.path.join(static_dir, 'test.css')
++with open(test_file_path, 'w') as f:
++    f.write('body { color: red; }')
++
++# Simple ASGI application
++async def simple_app(scope, receive, send):
++    response = HttpResponse("Hello from main app!")
++    await send({
++        'type': 'http.response.start',
++        'status': response.status_code,
++        'headers': [(b'content-type', b'text/html')],
++    })
++    await send({
++        'type': 'http.response.body',
++        'body': response.content,
++    })
++
++# Create the static files handler
++handler = ASGIStaticFilesHandler(simple_app)
++
++async def receive():
++    return {'type': 'http.request', 'body': b'', 'more_body': False}
++
++messages = []
++async def send(message):
++    messages.append(message)
++
++async def test_case(description, scope):
++    global messages
++    messages = []
++    print(f"\nTesting: {description}")
++    try:
++        await handler(scope, receive, send)
++        print(f"Success! Messages: {len(messages)}")
++        if messages:
++            print(f"Status: {messages[0].get('status', 'N/A')}")
++        return True
++    except Exception as e:
++        print(f"Error: {e}")
++        import traceback
++        traceback.print_exc()
++        return False
++
++async def run_tests():
++    # Test 1: Existing static file
++    scope1 = {
++        'type': 'http',
++        'method': 'GET',
++        'path': '/static/test.css',
++        'query_string': b'',
++        'headers': [],
++    }
++    
++    # Test 2: Non-existent static file
++    scope2 = {
++        'type': 'http',
++        'method': 'GET',
++        'path': '/static/nonexistent.css',
++        'query_string': b'',
++        'headers': [],
++    }
++    
++    # Test 3: Non-static request
++    scope3 = {
++        'type': 'http',
++        'method': 'GET',
++        'path': '/hello/',
++        'query_string': b'',
++        'headers': [],
++    }
++    
++    # Test 4: WebSocket request (should be passed through)
++    scope4 = {
++        'type': 'websocket',
++        'path': '/ws/',
++    }
++    
++    results = []
++    results.append(await test_case("Existing static file", scope1))
++    results.append(await test_case("Non-existent static file", scope2))
++    results.append(await test_case("Non-static HTTP request", scope3))
++    results.append(await test_case("WebSocket request", scope4))
++    
++    print(f"\n\nResults: {sum(results)}/{len(results)} tests passed")
++    return all(results)
++
++if __name__ == '__main__':
++    loop = asyncio.get_event_loop()
++    success = loop.run_until_complete(run_tests())
++    if success:
++        print("All edge case tests passed!")
++    else:
++        print("Some tests failed!")
++        exit(1)
+\ No newline at end of file
+diff --git a/test_inheritance.py b/test_inheritance.py
+new file mode 100644
+index 0000000000..f57364ebce
+--- /dev/null
++++ b/test_inheritance.py
+@@ -0,0 +1,89 @@
++#!/usr/bin/env python3
++"""
++Test to verify that ASGIStaticFilesHandler properly inherits the get_response_async method.
++"""
++
++from django.contrib.staticfiles.handlers import ASGIStaticFilesHandler, StaticFilesHandlerMixin
++from django.core.handlers.asgi import ASGIHandler
++
++def test_inheritance():
++    """Test that ASGIStaticFilesHandler has the correct inheritance."""
++    print("Testing ASGIStaticFilesHandler inheritance...")
++    
++    # Check MRO (Method Resolution Order)
++    mro = ASGIStaticFilesHandler.__mro__
++    print(f"MRO: {[cls.__name__ for cls in mro]}")
++    
++    # Verify it inherits from both expected classes
++    assert issubclass(ASGIStaticFilesHandler, StaticFilesHandlerMixin), "Should inherit from StaticFilesHandlerMixin"
++    assert issubclass(ASGIStaticFilesHandler, ASGIHandler), "Should inherit from ASGIHandler"
++    
++    # Check that both sync and async methods are available
++    assert hasattr(ASGIStaticFilesHandler, 'get_response'), "Should have get_response method"
++    assert hasattr(ASGIStaticFilesHandler, 'get_response_async'), "Should have get_response_async method"
++    
++    # Verify the methods come from the right places
++    assert hasattr(StaticFilesHandlerMixin, 'get_response'), "StaticFilesHandlerMixin should have get_response"
++    assert hasattr(StaticFilesHandlerMixin, 'get_response_async'), "StaticFilesHandlerMixin should have get_response_async"
++    
++    print("✓ Inheritance test PASSED")
++    return True
++
++def test_method_signatures():
++    """Test that the method signatures are correct."""
++    print("\nTesting method signatures...")
++    
++    import inspect
++    
++    # Get the methods
++    sync_method = getattr(StaticFilesHandlerMixin, 'get_response')
++    async_method = getattr(StaticFilesHandlerMixin, 'get_response_async')
++    
++    # Check signatures
++    sync_sig = inspect.signature(sync_method)
++    async_sig = inspect.signature(async_method)
++    
++    print(f"get_response signature: {sync_sig}")
++    print(f"get_response_async signature: {async_sig}")
++    
++    # Both should take self and request
++    assert len(sync_sig.parameters) == 2, "get_response should take self and request"
++    assert len(async_sig.parameters) == 2, "get_response_async should take self and request"
++    
++    # Check parameter names
++    sync_params = list(sync_sig.parameters.keys())
++    async_params = list(async_sig.parameters.keys())
++    
++    assert sync_params == ['self', 'request'], f"get_response params should be ['self', 'request'], got {sync_params}"
++    assert async_params == ['self', 'request'], f"get_response_async params should be ['self', 'request'], got {async_params}"
++    
++    # Check that async method is actually async
++    assert inspect.iscoroutinefunction(async_method), "get_response_async should be a coroutine function"
++    assert not inspect.iscoroutinefunction(sync_method), "get_response should not be a coroutine function"
++    
++    print("✓ Method signatures test PASSED")
++    return True
++
++def run_all_tests():
++    """Run all inheritance tests."""
++    results = []
++    
++    results.append(test_inheritance())
++    results.append(test_method_signatures())
++    
++    success_count = sum(results)
++    total_count = len(results)
++    
++    print(f"\n{'='*50}")
++    print(f"Inheritance Test Results: {success_count}/{total_count} tests passed")
++    
++    if all(results):
++        print("🎉 ALL INHERITANCE TESTS PASSED!")
++        return True
++    else:
++        print("❌ Some inheritance tests failed.")
++        return False
++
++if __name__ == '__main__':
++    success = run_all_tests()
++    exit(0 if success else 1)
+\ No newline at end of file
+diff --git a/test_non_static.py b/test_non_static.py
+new file mode 100644
+index 0000000000..6055efc4d9
+--- /dev/null
++++ b/test_non_static.py
+@@ -0,0 +1,74 @@
++#!/usr/bin/env python3
++
++import asyncio
++import tempfile
++import os
++from django.conf import settings
++from django.contrib.staticfiles.handlers import ASGIStaticFilesHandler
++from django.http import HttpResponse
++
++# Create a temporary directory for static files
++static_dir = tempfile.mkdtemp()
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=False,
++        SECRET_KEY='test-secret-key',
++        STATIC_URL='/static/',
++        STATIC_ROOT=static_dir,
++        STATICFILES_DIRS=[static_dir],
++        USE_TZ=True,
++        MIDDLEWARE=[],
++        ROOT_URLCONF=[],
++        INSTALLED_APPS=[
++            'django.contrib.staticfiles',
++        ],
++    )
++
++import django
++django.setup()
++
++# Simple ASGI application
++async def simple_app(scope, receive, send):
++    response = HttpResponse("Hello from main app!")
++    await send({
++        'type': 'http.response.start',
++        'status': response.status_code,
++        'headers': [(b'content-type', b'text/html')],
++    })
++    await send({
++        'type': 'http.response.body',
++        'body': response.content,
++    })
++
++# Create the static files handler
++handler = ASGIStaticFilesHandler(simple_app)
++
++# Test scope for a non-static request
++scope = {
++    'type': 'http',
++    'method': 'GET',
++    'path': '/hello/',
++    'query_string': b'',
++    'headers': [],
++}
++
++async def receive():
++    return {'type': 'http.request', 'body': b'', 'more_body': False}
++
++async def send(message):
++    print(f"Sent: {message}")
++
++async def test():
++    try:
++        await handler(scope, receive, send)
++        print("Success!")
++    except Exception as e:
++        print(f"Error: {e}")
++        import traceback
++        traceback.print_exc()
++
++if __name__ == '__main__':
++    loop = asyncio.get_event_loop()
++    loop.run_until_complete(test())
+\ No newline at end of file
+diff --git a/test_original_error.py b/test_original_error.py
+new file mode 100644
+index 0000000000..4c202e9df6
+--- /dev/null
++++ b/test_original_error.py
+@@ -0,0 +1,156 @@
++#!/usr/bin/env python3
++"""
++Test to verify that the original error from the PR description is fixed.
++This test reproduces the exact scenario described in the issue.
++"""
++
++import asyncio
++import tempfile
++import os
++from django.conf import settings
++from django.contrib.staticfiles.handlers import ASGIStaticFilesHandler
++from django.http import HttpResponse
++
++# Create a temporary directory for static files
++static_dir = tempfile.mkdtemp()
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=False,
++        SECRET_KEY='test-secret-key',
++        STATIC_URL='/static/',
++        STATIC_ROOT=static_dir,
++        STATICFILES_DIRS=[static_dir],
++        USE_TZ=True,
++        MIDDLEWARE=[],
++        ROOT_URLCONF='test_original_error',
++        INSTALLED_APPS=[
++            'django.contrib.staticfiles',
++        ],
++    )
++
++import django
++django.setup()
++
++# Add URL patterns to avoid URLconf errors
++urlpatterns = []
++
++# Create a test static file
++test_file_path = os.path.join(static_dir, 'test.css')
++with open(test_file_path, 'w') as f:
++    f.write('body { color: red; }')
++
++# Simple ASGI application
++async def simple_app(scope, receive, send):
++    response = HttpResponse("Hello from main app!")
++    await send({
++        'type': 'http.response.start',
++        'status': response.status_code,
++        'headers': [(b'content-type', b'text/html')],
++    })
++    await send({
++        'type': 'http.response.body',
++        'body': response.content,
++    })
++
++async def test_original_error_scenario():
++    """
++    Test the exact scenario from the PR description:
++    - Create ASGIStaticFilesHandler
++    - Call it with a static file request
++    - Verify it doesn't raise "'NoneType' object is not callable"
++    """
++    print("Testing original error scenario...")
++    
++    # Create the static files handler
++    handler = ASGIStaticFilesHandler(simple_app)
++    
++    # Test scope for a static file request
++    scope = {
++        'type': 'http',
++        'method': 'GET',
++        'path': '/static/test.css',
++        'query_string': b'',
++        'headers': [],
++    }
++    
++    async def receive():
++        return {'type': 'http.request', 'body': b'', 'more_body': False}
++    
++    messages = []
++    async def send(message):
++        messages.append(message)
++    
++    try:
++        # This should NOT raise "'NoneType' object is not callable"
++        await handler(scope, receive, send)
++        
++        # Verify we got a proper response
++        assert len(messages) >= 2, "Should have received response messages"
++        assert messages[0]['type'] == 'http.response.start', "First message should be response start"
++        assert messages[0]['status'] == 200, "Should return 200 for existing static file"
++        
++        print("✓ Original error scenario test PASSED")
++        print(f"  - Received {len(messages)} response messages")
++        print(f"  - Status code: {messages[0]['status']}")
++        return True
++        
++    except TypeError as e:
++        if "'NoneType' object is not callable" in str(e):
++            print("✗ Original error scenario test FAILED")
++            print(f"  - Got the original error: {e}")
++            return False
++        else:
++            print(f"✗ Original error scenario test FAILED with unexpected TypeError: {e}")
++            return False
++    except Exception as e:
++        print(f"✗ Original error scenario test FAILED with unexpected error: {e}")
++        import traceback
++        traceback.print_exc()
++        return False
++
++async def test_get_response_async_exists():
++    """
++    Test that get_response_async method exists and is callable.
++    """
++    print("\nTesting get_response_async method existence...")
++    
++    handler = ASGIStaticFilesHandler(simple_app)
++    
++    # Check that the method exists
++    assert hasattr(handler, 'get_response_async'), "Handler should have get_response_async method"
++    
++    # Check that it's callable
++    assert callable(getattr(handler, 'get_response_async')), "get_response_async should be callable"
++    
++    # Check that it's not None
++    assert getattr(handler, 'get_response_async') is not None, "get_response_async should not be None"
++    
++    print("✓ get_response_async method existence test PASSED")
++    return True
++
++async def run_all_tests():
++    """Run all tests and return overall success."""
++    results = []
++    
++    results.append(await test_get_response_async_exists())
++    results.append(await test_original_error_scenario())
++    
++    success_count = sum(results)
++    total_count = len(results)
++    
++    print(f"\n{'='*50}")
++    print(f"Test Results: {success_count}/{total_count} tests passed")
++    
++    if all(results):
++        print("🎉 ALL TESTS PASSED! The original error has been fixed.")
++        return True
++    else:
++        print("❌ Some tests failed. The fix may not be complete.")
++        return False
++
++if __name__ == '__main__':
++    loop = asyncio.get_event_loop()
++    success = loop.run_until_complete(run_all_tests())
++    exit(0 if success else 1)
+\ No newline at end of file

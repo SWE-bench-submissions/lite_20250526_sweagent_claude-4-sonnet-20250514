@@ -1,0 +1,70 @@
+diff --git a/django/core/files/storage.py b/django/core/files/storage.py
+index 4c27fce605..aab2661c1a 100644
+--- a/django/core/files/storage.py
++++ b/django/core/files/storage.py
+@@ -151,6 +151,21 @@ class Storage:
+         """
+         raise NotImplementedError('subclasses of Storage must provide a url() method')
+ 
++    def url_with_request(self, name, request=None):
++        """
++        Return an absolute URL where the file's contents can be accessed
++        directly by a Web browser, optionally considering SCRIPT_NAME from request.
++        """
++        url = self.url(name)
++        if request and hasattr(request, 'META'):
++            script_name = request.META.get('SCRIPT_NAME', '')
++            if script_name and not url.startswith(script_name):
++                # Don't modify absolute URLs (http://, https://, //, etc.)
++                if '://' in url or url.startswith('//'):
++                    return url
++                url = script_name.rstrip('/') + url
++        return url
++
+     def get_accessed_time(self, name):
+         """
+         Return the last accessed time (as a datetime) of the file specified by
+diff --git a/django/templatetags/static.py b/django/templatetags/static.py
+index 39712aaba0..4b1511f237 100644
+--- a/django/templatetags/static.py
++++ b/django/templatetags/static.py
+@@ -8,6 +8,21 @@ from django.utils.html import conditional_escape
+ register = template.Library()
+ 
+ 
++def _add_script_name_prefix(url, request):
++    """
++    Add SCRIPT_NAME prefix to URL if available in request.
++    Only applies to relative URLs that don't already start with SCRIPT_NAME.
++    """
++    if request and hasattr(request, 'META'):
++        script_name = request.META.get('SCRIPT_NAME', '')
++        if script_name and not url.startswith(script_name):
++            # Don't modify absolute URLs (http://, https://, //, etc.)
++            if '://' in url or url.startswith('//'):
++                return url
++            return script_name.rstrip('/') + url
++    return url
++
++
+ class PrefixNode(template.Node):
+ 
+     def __repr__(self):
+@@ -48,6 +63,8 @@ class PrefixNode(template.Node):
+ 
+     def render(self, context):
+         prefix = self.handle_simple(self.name)
++        # Add SCRIPT_NAME prefix if available in request context
++        prefix = _add_script_name_prefix(prefix, context.get('request'))
+         if self.varname is None:
+             return prefix
+         context[self.varname] = prefix
+@@ -104,6 +121,8 @@ class StaticNode(template.Node):
+ 
+     def render(self, context):
+         url = self.url(context)
++        # Add SCRIPT_NAME prefix if available in request context
++        url = _add_script_name_prefix(url, context.get('request'))
+         if context.autoescape:
+             url = conditional_escape(url)
+         if self.varname is None:

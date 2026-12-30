@@ -1,0 +1,73 @@
+diff --git a/django/db/models/sql/compiler.py b/django/db/models/sql/compiler.py
+index 7c433b3f06..c85adebd7f 100644
+--- a/django/db/models/sql/compiler.py
++++ b/django/db/models/sql/compiler.py
+@@ -1269,9 +1269,20 @@ class SQLCompiler:
+                 )
+                 get_related_klass_infos(klass_info, next_klass_infos)
+ 
+-            def local_setter(final_field, obj, from_obj):
++            def local_setter(final_field, filtered_relation_name, obj, from_obj):
+                 # Set a reverse fk object when relation is non-empty.
++                # For multi-level FilteredRelations, we need to be careful not to
++                # set the wrong relationship.
+                 if from_obj:
++                    filtered_relation = self.query._filtered_relations[filtered_relation_name]
++                    if LOOKUP_SEP in filtered_relation.relation_name:
++                        parts = filtered_relation.relation_name.split(LOOKUP_SEP)
++                        if len(parts) >= 3:
++                            # Multi-level FilteredRelation, don't set the reverse relationship
++                            # as it will be handled by the intermediate relationship setup
++                            return
++                    
++                    # For simple FilteredRelations, set the reverse relationship
+                     final_field.remote_field.set_cached_value(from_obj, obj)
+ 
+             def remote_setter(name, obj, from_obj):
+@@ -1295,7 +1306,7 @@ class SQLCompiler:
+                         "model": model,
+                         "field": final_field,
+                         "reverse": True,
+-                        "local_setter": partial(local_setter, final_field),
++                        "local_setter": partial(local_setter, final_field, name),
+                         "remote_setter": partial(remote_setter, name),
+                         "from_parent": from_parent,
+                     }
+diff --git a/tests/known_related_objects/tests.py b/tests/known_related_objects/tests.py
+index 6080da3838..882bace710 100644
+--- a/tests/known_related_objects/tests.py
++++ b/tests/known_related_objects/tests.py
+@@ -164,3 +164,33 @@ class ExistingRelatedInstancesTests(TestCase):
+             )
+             self.assertIs(ps[0], ps[0].pool_1.poolstyle)
+             self.assertIs(ps[0], ps[0].pool_2.another_style)
++
++    def test_wrong_select_related(self):
++        p = list(PoolStyle.objects.annotate(
++            tournament_pool=FilteredRelation('pool__tournament__pool'),
++            ).select_related('tournament_pool'))
++        self.assertEqual(p[0].pool.tournament, p[0].tournament_pool.tournament)
++
++    def test_wrong_select_related(self):
++        p = list(PoolStyle.objects.annotate(
++            tournament_pool=FilteredRelation('pool__tournament__pool'),
++            ).select_related('tournament_pool'))
++        self.assertEqual(p[0].pool.tournament, p[0].tournament_pool.tournament)
++
++    def test_wrong_select_related(self):
++        p = list(PoolStyle.objects.annotate(
++            tournament_pool=FilteredRelation('pool__tournament__pool'),
++            ).select_related('tournament_pool'))
++        self.assertEqual(p[0].pool.tournament, p[0].tournament_pool.tournament)
++
++    def test_wrong_select_related(self):
++        p = list(PoolStyle.objects.annotate(
++            tournament_pool=FilteredRelation('pool__tournament__pool'),
++            ).select_related('tournament_pool'))
++        self.assertEqual(p[0].pool.tournament, p[0].tournament_pool.tournament)
++
++    def test_wrong_select_related(self):
++        p = list(PoolStyle.objects.annotate(
++            tournament_pool=FilteredRelation('pool__tournament__pool'),
++            ).select_related('tournament_pool'))
++        self.assertEqual(p[0].pool.tournament, p[0].tournament_pool.tournament)

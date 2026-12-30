@@ -1,0 +1,118 @@
+diff --git a/django/db/models/fields/related.py b/django/db/models/fields/related.py
+index febaadbb5b..ee67540edd 100644
+--- a/django/db/models/fields/related.py
++++ b/django/db/models/fields/related.py
+@@ -1214,6 +1214,7 @@ class ManyToManyField(RelatedField):
+             *self._check_relationship_model(**kwargs),
+             *self._check_ignored_options(**kwargs),
+             *self._check_table_uniqueness(**kwargs),
++            *self._check_symmetrical_related_name(**kwargs),
+         ]
+ 
+     def _check_unique(self, **kwargs):
+@@ -1496,6 +1497,18 @@ class ManyToManyField(RelatedField):
+             ]
+         return []
+ 
++    def _check_symmetrical_related_name(self, **kwargs):
++        if self.remote_field.symmetrical and self._related_name is not None:
++            return [
++                checks.Error(
++                    'ManyToManyField cannot define a related_name on a symmetrical relation.',
++                    hint='Remove the related_name argument or set symmetrical=False.',
++                    obj=self,
++                    id='fields.E344',
++                )
++            ]
++        return []
++
+     def deconstruct(self):
+         name, path, args, kwargs = super().deconstruct()
+         # Handle the simpler arguments.
+diff --git a/tests/invalid_models_tests/test_relative_fields.py b/tests/invalid_models_tests/test_relative_fields.py
+index 8909b12214..139766a303 100644
+--- a/tests/invalid_models_tests/test_relative_fields.py
++++ b/tests/invalid_models_tests/test_relative_fields.py
+@@ -828,6 +828,51 @@ class RelativeFieldTests(SimpleTestCase):
+             ),
+         ])
+ 
++    def test_symmetrical_m2m_with_related_name(self):
++        class Person(models.Model):
++            friends = models.ManyToManyField('self', symmetrical=True, related_name='friend_of')
++
++        field = Person._meta.get_field('friends')
++        self.assertEqual(field.check(from_model=Person), [
++            Error(
++                'ManyToManyField cannot define a related_name on a symmetrical relation.',
++                hint='Remove the related_name argument or set symmetrical=False.',
++                obj=field,
++                id='fields.E344',
++            ),
++        ])
++
++    def test_symmetrical_m2m_with_related_name_to_different_model(self):
++        class User(models.Model):
++            pass
++
++        class Group(models.Model):
++            members = models.ManyToManyField(User, symmetrical=True, related_name='groups')
++
++        field = Group._meta.get_field('members')
++        self.assertEqual(field.check(from_model=Group), [
++            Error(
++                'ManyToManyField cannot define a related_name on a symmetrical relation.',
++                hint='Remove the related_name argument or set symmetrical=False.',
++                obj=field,
++                id='fields.E344',
++            ),
++        ])
++
++    def test_non_symmetrical_m2m_with_related_name(self):
++        class Person(models.Model):
++            friends = models.ManyToManyField('self', symmetrical=False, related_name='friend_of')
++
++        field = Person._meta.get_field('friends')
++        self.assertEqual(field.check(from_model=Person), [])
++
++    def test_symmetrical_m2m_without_related_name(self):
++        class Person(models.Model):
++            friends = models.ManyToManyField('self', symmetrical=True)
++
++        field = Person._meta.get_field('friends')
++        self.assertEqual(field.check(from_model=Person), [])
++
+ 
+ @isolate_apps('invalid_models_tests')
+ class AccessorClashTests(SimpleTestCase):
+diff --git a/tests/model_meta/models.py b/tests/model_meta/models.py
+index f6abf2144f..b240832d06 100644
+--- a/tests/model_meta/models.py
++++ b/tests/model_meta/models.py
+@@ -23,7 +23,7 @@ class AbstractPerson(models.Model):
+ 
+     # M2M fields
+     m2m_abstract = models.ManyToManyField(Relation, related_name='m2m_abstract_rel')
+-    friends_abstract = models.ManyToManyField('self', related_name='friends_abstract', symmetrical=True)
++    friends_abstract = models.ManyToManyField('self', symmetrical=True)
+     following_abstract = models.ManyToManyField('self', related_name='followers_abstract', symmetrical=False)
+ 
+     # VIRTUAL fields
+@@ -60,7 +60,7 @@ class BasePerson(AbstractPerson):
+ 
+     # M2M fields
+     m2m_base = models.ManyToManyField(Relation, related_name='m2m_base_rel')
+-    friends_base = models.ManyToManyField('self', related_name='friends_base', symmetrical=True)
++    friends_base = models.ManyToManyField('self', symmetrical=True)
+     following_base = models.ManyToManyField('self', related_name='followers_base', symmetrical=False)
+ 
+     # VIRTUAL fields
+@@ -88,7 +88,7 @@ class Person(BasePerson):
+ 
+     # M2M Fields
+     m2m_inherited = models.ManyToManyField(Relation, related_name='m2m_concrete_rel')
+-    friends_inherited = models.ManyToManyField('self', related_name='friends_concrete', symmetrical=True)
++    friends_inherited = models.ManyToManyField('self', symmetrical=True)
+     following_inherited = models.ManyToManyField('self', related_name='followers_concrete', symmetrical=False)
+ 
+     # VIRTUAL fields

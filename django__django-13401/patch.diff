@@ -1,0 +1,44 @@
+diff --git a/django/db/models/fields/__init__.py b/django/db/models/fields/__init__.py
+index 28374272f4..fabc09ae16 100644
+--- a/django/db/models/fields/__init__.py
++++ b/django/db/models/fields/__init__.py
+@@ -516,17 +516,36 @@ class Field(RegisterLookupMixin):
+     def __eq__(self, other):
+         # Needed for @total_ordering
+         if isinstance(other, Field):
+-            return self.creation_counter == other.creation_counter
++            if self.creation_counter != other.creation_counter:
++                return False
++            # If both fields have models, they must be the same model to be equal
++            if hasattr(self, 'model') and hasattr(other, 'model'):
++                return self.model is other.model
++            # If only one has a model, they're not equal
++            elif hasattr(self, 'model') or hasattr(other, 'model'):
++                return False
++            # If neither has a model, they're equal (based on creation_counter)
++            else:
++                return True
+         return NotImplemented
+ 
+     def __lt__(self, other):
+         # This is needed because bisect does not take a comparison function.
+         if isinstance(other, Field):
+-            return self.creation_counter < other.creation_counter
++            # Order first by creation_counter to preserve existing ordering
++            if self.creation_counter != other.creation_counter:
++                return self.creation_counter < other.creation_counter
++            # If creation_counters are equal, order by model
++            self_model_id = id(self.model) if hasattr(self, 'model') else 0
++            other_model_id = id(other.model) if hasattr(other, 'model') else 0
++            return self_model_id < other_model_id
+         return NotImplemented
+ 
+     def __hash__(self):
+-        return hash(self.creation_counter)
++        if hasattr(self, 'model'):
++            return hash((self.creation_counter, id(self.model)))
++        else:
++            return hash(self.creation_counter)
+ 
+     def __deepcopy__(self, memodict):
+         # We don't have to deepcopy very much here, since most things are not

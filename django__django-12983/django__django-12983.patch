@@ -1,0 +1,26 @@
+diff --git a/sympy/printing/pycode.py b/sympy/printing/pycode.py
+index 6ec7bd891c..2e79f572ca 100644
+--- a/sympy/printing/pycode.py
++++ b/sympy/printing/pycode.py
+@@ -670,6 +670,21 @@ def _print_CodegenArrayPermuteDims(self, expr):
+     def _print_CodegenArrayElementwiseAdd(self, expr):
+         return self._expand_fold_binary_op('numpy.add', expr.args)
+ 
++    def _print_Identity(self, expr):
++        size = expr.shape[0]
++        # Check if the size is a concrete number
++        if size.is_number:
++            return "%s(%s)" % (self._module_format('numpy.eye'), self._print(size))
++        else:
++            # For symbolic sizes, we need a different approach
++            # This is a limitation of numpy - it needs concrete sizes
++            raise NotImplementedError(
++                "Cannot convert symbolic Identity matrix to numpy. "
++                "The size must be a concrete number. "
++                f"Got Identity with size {size}. "
++                "Use Identity with a concrete size, e.g., Identity(3) instead of Identity(n)."
++            )
++
+ 
+ for k in NumPyPrinter._kf:
+     setattr(NumPyPrinter, '_print_%s' % k, _print_known_func)

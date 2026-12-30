@@ -1,0 +1,36 @@
+diff --git a/django/forms/widgets.py b/django/forms/widgets.py
+index 02aa32b207..2c5c4becb0 100644
+--- a/django/forms/widgets.py
++++ b/django/forms/widgets.py
+@@ -139,11 +139,26 @@ class Media:
+                 combined_list.insert(last_insert_index, path)
+             else:
+                 if index > last_insert_index:
+-                    warnings.warn(
+-                        'Detected duplicate Media files in an opposite order:\n'
+-                        '%s\n%s' % (combined_list[last_insert_index], combined_list[index]),
+-                        MediaOrderConflictWarning,
+-                    )
++                    # Only warn if both files appear in both input lists in opposite orders
++                    # This avoids false positives from artificial ordering constraints
++                    if last_insert_index < len(combined_list):
++                        file_at_insert = combined_list[last_insert_index]
++                        
++                        # Check if both files appear in both lists in opposite relative orders
++                        if (file_at_insert in list_1 and path in list_1 and 
++                            file_at_insert in list_2 and path in list_2):
++                            idx1_in_list1 = list_1.index(file_at_insert)
++                            idx2_in_list1 = list_1.index(path)
++                            idx1_in_list2 = list_2.index(file_at_insert)
++                            idx2_in_list2 = list_2.index(path)
++                            
++                            # Only warn if they appear in opposite relative orders in both lists
++                            if ((idx1_in_list1 < idx2_in_list1) != (idx1_in_list2 < idx2_in_list2)):
++                                warnings.warn(
++                                    'Detected duplicate Media files in an opposite order:\n'
++                                    '%s\n%s' % (file_at_insert, path),
++                                    MediaOrderConflictWarning,
++                                )
+                 # path already exists in the list. Update last_insert_index so
+                 # that the following elements are inserted in front of this one.
+                 last_insert_index = index

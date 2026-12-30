@@ -1,0 +1,90 @@
+diff --git a/django/core/management/commands/inspectdb.py b/django/core/management/commands/inspectdb.py
+index f33bcbdccf..2509ea8744 100644
+--- a/django/core/management/commands/inspectdb.py
++++ b/django/core/management/commands/inspectdb.py
+@@ -133,6 +133,23 @@ class Command(BaseCommand):
+                 known_models.append(table2model(table_name))
+                 used_column_names = []  # Holds column names used in the table so far
+                 column_to_field_name = {}  # Maps column names to names of model fields
++                
++                # First pass: identify target models with multiple foreign key relationships
++                target_model_counts = {}
++                for row in table_description:
++                    column_name = row.name
++                    if column_name in relations:
++                        ref_db_column, ref_db_table = relations[column_name]
++                        rel_to = (
++                            "self"
++                            if ref_db_table == table_name
++                            else table2model(ref_db_table)
++                        )
++                        target_model_counts[rel_to] = target_model_counts.get(rel_to, 0) + 1
++                
++                # Track related_name usage for models with multiple relationships
++                related_name_counters = {}
++                
+                 for row in table_description:
+                     comment_notes = (
+                         []
+@@ -182,6 +199,14 @@ class Command(BaseCommand):
+                             if ref_db_table == table_name
+                             else table2model(ref_db_table)
+                         )
++                        
++                        # Add related_name if there are multiple relationships to the same target
++                        if target_model_counts.get(rel_to, 0) > 1:
++                            if rel_to not in related_name_counters:
++                                related_name_counters[rel_to] = 0
++                            related_name_counters[rel_to] += 1
++                            extra_params["related_name"] = f"{att_name}_set"
++                        
+                         if rel_to in known_models:
+                             field_type = "%s(%s" % (rel_type, rel_to)
+                         else:
+diff --git a/tests/inspectdb/models.py b/tests/inspectdb/models.py
+index 4227299b94..097cecd14a 100644
+--- a/tests/inspectdb/models.py
++++ b/tests/inspectdb/models.py
+@@ -131,3 +131,13 @@ class FuncUniqueConstraint(models.Model):
+             )
+         ]
+         required_db_features = {"supports_expression_indexes"}
++
++
++class MultipleRelationshipsTarget(models.Model):
++    name = models.CharField(max_length=255)
++
++
++class MultipleRelationshipsSource(models.Model):
++    target1 = models.ForeignKey(MultipleRelationshipsTarget, models.CASCADE, related_name='source_target1_set')
++    target2 = models.ForeignKey(MultipleRelationshipsTarget, models.CASCADE, related_name='source_target2_set')
++    name = models.CharField(max_length=255)
+diff --git a/tests/inspectdb/tests.py b/tests/inspectdb/tests.py
+index 9bf3c432e5..a63f2b6239 100644
+--- a/tests/inspectdb/tests.py
++++ b/tests/inspectdb/tests.py
+@@ -433,6 +433,24 @@ class InspectDBTestCase(TestCase):
+         # The error message depends on the backend
+         self.assertIn("# The error was:", output)
+ 
++    @skipUnlessDBFeature("can_introspect_foreign_keys")
++    def test_multiple_foreign_keys_same_target_get_related_name(self):
++        """
++        Test that multiple foreign keys to the same target model get related_name
++        to avoid reverse accessor conflicts.
++        """
++        out = StringIO()
++        call_command("inspectdb", "inspectdb_multiplerelationshipssource", "inspectdb_multiplerelationshipstarget", stdout=out)
++        output = out.getvalue()
++        
++        # Check that both foreign keys have related_name
++        self.assertIn("related_name='target1_set'", output)
++        self.assertIn("related_name='target2_set'", output)
++        
++        # Verify the foreign keys point to the correct target
++        self.assertIn("target1 = models.ForeignKey('InspectdbMultiplerelationshipstarget'", output)
++        self.assertIn("target2 = models.ForeignKey('InspectdbMultiplerelationshipstarget'", output)
++
+ 
+ class InspectDBTransactionalTests(TransactionTestCase):
+     available_apps = ["inspectdb"]

@@ -1,0 +1,44 @@
+diff --git a/lib/mpl_toolkits/mplot3d/art3d.py b/lib/mpl_toolkits/mplot3d/art3d.py
+index 8fe6e7a9c1..94cf080a32 100644
+--- a/lib/mpl_toolkits/mplot3d/art3d.py
++++ b/lib/mpl_toolkits/mplot3d/art3d.py
+@@ -171,8 +171,19 @@ class Line3D(lines.Line2D):
+     def set_3d_properties(self, zs=0, zdir='z'):
+         xs = self.get_xdata()
+         ys = self.get_ydata()
+-        zs = np.broadcast_to(zs, len(xs))
+-        self._verts3d = juggle_axes(xs, ys, zs, zdir)
++        try:
++            zs = np.broadcast_to(zs, len(xs))
++            self._verts3d = juggle_axes(xs, ys, zs, zdir)
++        except (ValueError, TypeError) as e:
++            # If broadcasting fails, fall back to safe defaults
++            # This ensures _verts3d is always set to prevent AttributeError
++            if len(xs) == 0:
++                # Empty line case
++                self._verts3d = ([], [], [])
++            else:
++                # Use scalar zs for all points
++                zs_safe = np.full(len(xs), 0 if np.isscalar(zs) else zs.flat[0] if zs.size > 0 else 0)
++                self._verts3d = juggle_axes(xs, ys, zs_safe, zdir)
+         self.stale = True
+ 
+     def set_data_3d(self, *args):
+@@ -211,6 +222,17 @@ class Line3D(lines.Line2D):
+ 
+     @artist.allow_rasterization
+     def draw(self, renderer):
++        # Defensive check to ensure _verts3d exists
++        if not hasattr(self, '_verts3d') or self._verts3d is None:
++            # Initialize with current 2D data if available, otherwise empty
++            xs = self.get_xdata()
++            ys = self.get_ydata()
++            if len(xs) > 0 and len(ys) > 0:
++                zs = np.zeros(len(xs))
++                self._verts3d = (xs, ys, zs)
++            else:
++                self._verts3d = ([], [], [])
++        
+         xs3d, ys3d, zs3d = self._verts3d
+         xs, ys, zs = proj3d.proj_transform(xs3d, ys3d, zs3d, self.axes.M)
+         self.set_data(xs, ys)

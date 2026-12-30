@@ -1,0 +1,39 @@
+diff --git a/sympy/printing/pretty/pretty.py b/sympy/printing/pretty/pretty.py
+index 66461181d0..f847770d63 100644
+--- a/sympy/printing/pretty/pretty.py
++++ b/sympy/printing/pretty/pretty.py
+@@ -1145,12 +1145,12 @@ def _print_BasisDependent(self, expr):
+                 tempstr = partstr
+                 tempstr = tempstr.replace(vectstrs[i], '')
+                 if '\N{right parenthesis extension}' in tempstr:   # If scalar is a fraction
+-                    for paren in range(len(tempstr)):
+-                        flag[i] = 1
+-                        if tempstr[paren] == '\N{right parenthesis extension}':
+-                            tempstr = tempstr[:paren] + '\N{right parenthesis extension}'\
+-                                         + ' '  + vectstrs[i] + tempstr[paren + 1:]
+-                            break
++                    # For fractions, place the vector unit at the end of the entire expression
++                    lines = tempstr.split('\n')
++                    flag[i] = 1
++                    # Simply append to the last line
++                    lines[-1] = lines[-1] + ' ' + vectstrs[i]
++                    tempstr = '\n'.join(lines)
+                 elif '\N{RIGHT PARENTHESIS LOWER HOOK}' in tempstr:
+                     flag[i] = 1
+                     tempstr = tempstr.replace('\N{RIGHT PARENTHESIS LOWER HOOK}',
+@@ -1190,7 +1190,14 @@ def _print_BasisDependent(self, expr):
+                                            3*(len(lengths)-1)))
+                     strs[j] += ' '*(lengths[-1]+3)
+ 
+-        return prettyForm('\n'.join([s[:-3] for s in strs]))
++        # Remove trailing ' + ' from the last component, but be careful not to remove vector units
++        result_strs = []
++        for i, s in enumerate(strs):
++            if s.endswith(' + '):
++                result_strs.append(s[:-3])
++            else:
++                result_strs.append(s)
++        return prettyForm('\n'.join(result_strs))
+ 
+     def _print_NDimArray(self, expr):
+         from sympy.matrices.immutable import ImmutableMatrix

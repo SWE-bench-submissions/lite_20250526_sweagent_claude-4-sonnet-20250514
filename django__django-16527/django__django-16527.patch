@@ -1,0 +1,1776 @@
+diff --git a/check_rational.py b/check_rational.py
+new file mode 100644
+index 0000000000..fa92380df5
+--- /dev/null
++++ b/check_rational.py
+@@ -0,0 +1,48 @@
++#!/usr/bin/env python3
++
++import sympy
++from sympy import Rational
++
++print("Checking Rational.is_integer:")
++print("=" * 30)
++
++r1 = Rational(-3, 4)
++print(f"Rational(-3, 4): {r1}")
++print(f"is_integer: {r1.is_integer}")
++
++r2 = Rational(3, 4)
++print(f"Rational(3, 4): {r2}")
++print(f"is_integer: {r2.is_integer}")
++
++r3 = Rational(-4, 4)
++print(f"Rational(-4, 4): {r3}")
++print(f"is_integer: {r3.is_integer}")
++
++r4 = Rational(4, 4)
++print(f"Rational(4, 4): {r4}")
++print(f"is_integer: {r4.is_integer}")
++
++# Let's also check what type -3/4 actually is
++expr = -sympy.Rational(3, 4)
++print(f"\n-Rational(3, 4): {expr}")
++print(f"type: {type(expr)}")
++print(f"is_integer: {expr.is_integer}")
++
++# And let's check the exact term from our problematic case
++from sympy import Mul
++term = Mul(-1, 3, Rational(1, 4), evaluate=False)
++print(f"\nMul(-1, 3, 1/4, evaluate=False): {term}")
++print(f"type: {type(term)}")
++print(f"is_integer: {term.is_integer}")
++
++# What about when it's evaluated?
++term_eval = Mul(-1, 3, Rational(1, 4), evaluate=True)
++print(f"\nMul(-1, 3, 1/4, evaluate=True): {term_eval}")
++print(f"type: {type(term_eval)}")
++print(f"is_integer: {term_eval.is_integer}")
++
++# Let's also check the simplified version
++simplified = (-1) * 3 * Rational(1, 4)
++print(f"\n(-1) * 3 * Rational(1, 4): {simplified}")
++print(f"type: {type(simplified)}")
++print(f"is_integer: {simplified.is_integer}")
+\ No newline at end of file
+diff --git a/debug_ast.py b/debug_ast.py
+new file mode 100644
+index 0000000000..d3cfce6036
+--- /dev/null
++++ b/debug_ast.py
+@@ -0,0 +1,45 @@
++#!/usr/bin/env python3
++
++import ast
++from sympy.parsing.sympy_parser import evaluateFalse
++
++print("Debugging AST transformation:")
++print("=" * 50)
++
++s = '4*ceiling(x/4 - 3/4)'
++print(f"Original string: {s}")
++
++# Get the original AST
++original = ast.parse(s, mode='eval')
++print(f"\nOriginal AST (formatted):")
++print(ast.dump(original, indent=2))
++
++# Get the transformed AST
++transformed = evaluateFalse(s)
++print(f"\nTransformed AST (formatted):")
++print(ast.dump(transformed, indent=2))
++
++# Let's also try a simpler case to understand the transformation
++simple_s = 'ceiling(x - 1)'
++print(f"\n\nSimple case: {simple_s}")
++
++simple_original = ast.parse(simple_s, mode='eval')
++print(f"Simple original AST:")
++print(ast.dump(simple_original, indent=2))
++
++simple_transformed = evaluateFalse(simple_s)
++print(f"Simple transformed AST:")
++print(ast.dump(simple_transformed, indent=2))
++
++# And let's see what this evaluates to
++import sympy
++simple_result = sympy.sympify(simple_s, evaluate=False)
++print(f"Simple result: {simple_result}")
++
++# Let's also try an even simpler case
++very_simple_s = 'f(x - 1)'
++print(f"\n\nVery simple case: {very_simple_s}")
++
++very_simple_transformed = evaluateFalse(very_simple_s)
++print(f"Very simple transformed AST:")
++print(ast.dump(very_simple_transformed, indent=2))
+\ No newline at end of file
+diff --git a/debug_ceiling_eval.py b/debug_ceiling_eval.py
+new file mode 100644
+index 0000000000..220d3b6ddd
+--- /dev/null
++++ b/debug_ceiling_eval.py
+@@ -0,0 +1,65 @@
++#!/usr/bin/env python3
++
++import sympy
++from sympy import ceiling, Symbol, Add, Mul, S
++from sympy.functions.elementary.integers import RoundFunction
++
++x = Symbol('x')
++
++print("Debugging ceiling evaluation:")
++print("=" * 50)
++
++# Test the specific case that's causing issues
++arg1 = x/4 - sympy.Rational(3, 4)  # This is what we want
++arg2 = x/4 + (-1)*3/4  # This is what we get with evaluate=False
++
++print(f"arg1: {arg1}")
++print(f"arg2: {arg2}")
++print(f"Are they equal? {arg1 == arg2}")
++
++# Let's trace through the RoundFunction.eval logic
++print("\nTracing through RoundFunction.eval for arg1:")
++terms1 = Add.make_args(arg1)
++print(f"terms1: {terms1}")
++
++ipart1 = npart1 = spart1 = S.Zero
++for t in terms1:
++    print(f"  term: {t}, is_integer: {t.is_integer}, has Symbol: {t.has(Symbol)}")
++    if t.is_integer or (t.is_imaginary and sympy.im(t).is_integer):
++        ipart1 += t
++        print(f"    -> added to ipart1: {ipart1}")
++    elif t.has(Symbol):
++        spart1 += t
++        print(f"    -> added to spart1: {spart1}")
++    else:
++        npart1 += t
++        print(f"    -> added to npart1: {npart1}")
++
++print(f"Final: ipart1={ipart1}, npart1={npart1}, spart1={spart1}")
++
++print("\nTracing through RoundFunction.eval for arg2:")
++terms2 = Add.make_args(arg2)
++print(f"terms2: {terms2}")
++
++ipart2 = npart2 = spart2 = S.Zero
++for t in terms2:
++    print(f"  term: {t}, is_integer: {t.is_integer}, has Symbol: {t.has(Symbol)}")
++    if t.is_integer or (t.is_imaginary and sympy.im(t).is_integer):
++        ipart2 += t
++        print(f"    -> added to ipart2: {ipart2}")
++    elif t.has(Symbol):
++        spart2 += t
++        print(f"    -> added to spart2: {spart2}")
++    else:
++        npart2 += t
++        print(f"    -> added to npart2: {npart2}")
++
++print(f"Final: ipart2={ipart2}, npart2={npart2}, spart2={spart2}")
++
++# Now let's see what ceiling.eval returns for each
++print(f"\nceiling.eval(arg1): {ceiling.eval(arg1)}")
++print(f"ceiling.eval(arg2): {ceiling.eval(arg2)}")
++
++# Let's also test the actual ceiling function calls
++print(f"\nceiling(arg1): {ceiling(arg1)}")
++print(f"ceiling(arg2): {ceiling(arg2)}")
+\ No newline at end of file
+diff --git a/debug_ceiling_eval_exact.py b/debug_ceiling_eval_exact.py
+new file mode 100644
+index 0000000000..0a2df1c299
+--- /dev/null
++++ b/debug_ceiling_eval_exact.py
+@@ -0,0 +1,114 @@
++#!/usr/bin/env python3
++
++import sympy
++from sympy import ceiling, Symbol, Add, Mul, S, Rational, im
++from sympy.core.evalf import get_integer_part, PrecisionExhausted
++from sympy.core.numbers import Integer
++
++x = Symbol('x')
++
++print("Debugging ceiling.eval with the exact problematic Add:")
++print("=" * 60)
++
++# Construct the exact Add that gets passed to ceiling
++x_div_4 = Mul(x, sympy.Pow(4, -1, evaluate=False), evaluate=False)
++three_div_4 = Mul(3, sympy.Pow(4, -1, evaluate=False), evaluate=False)
++neg_three_div_4 = Mul(-1, three_div_4, evaluate=False)
++add_inside = Add(x_div_4, neg_three_div_4, evaluate=False)
++
++print(f"add_inside: {add_inside}")
++print(f"add_inside type: {type(add_inside)}")
++print(f"add_inside args: {add_inside.args}")
++
++# Now let's trace through ceiling.eval step by step
++print(f"\nTracing ceiling.eval:")
++
++# Step 1: Extract terms
++terms = Add.make_args(add_inside)
++print(f"1. Add.make_args(add_inside): {terms}")
++
++# Step 2: Classify terms
++ipart = npart = spart = S.Zero
++
++for i, t in enumerate(terms):
++    print(f"\n2.{i+1}. Processing term: {t}")
++    print(f"     Type: {type(t)}")
++    print(f"     is_integer: {t.is_integer}")
++    print(f"     is_imaginary: {t.is_imaginary}")
++    print(f"     has Symbol: {t.has(Symbol)}")
++    
++    if t.is_integer or (t.is_imaginary and im(t).is_integer):
++        ipart += t
++        print(f"     -> Added to ipart: {ipart}")
++    elif t.has(Symbol):
++        spart += t
++        print(f"     -> Added to spart: {spart}")
++    else:
++        npart += t
++        print(f"     -> Added to npart: {npart}")
++
++print(f"\n3. After classification:")
++print(f"   ipart: {ipart}")
++print(f"   npart: {npart}")
++print(f"   spart: {spart}")
++
++# Step 3: Check early return
++if not (npart or spart):
++    print(f"4. Early return: {ipart}")
++else:
++    print(f"4. Continue processing")
++
++# Step 4: Try to evaluate npart numerically
++if npart and (
++    not spart or
++    npart.is_real and (spart.is_imaginary or (S.ImaginaryUnit*spart).is_real) or
++        npart.is_imaginary and spart.is_real):
++    print(f"5. Attempting to evaluate npart numerically:")
++    print(f"   npart: {npart}")
++    print(f"   npart.is_real: {npart.is_real}")
++    print(f"   spart: {spart}")
++    print(f"   spart.is_imaginary: {spart.is_imaginary if spart else 'N/A'}")
++    try:
++        r, i = get_integer_part(npart, ceiling._dir, {}, return_ints=True)
++        print(f"   get_integer_part returned: r={r}, i={i}")
++        ipart += Integer(r) + Integer(i)*S.ImaginaryUnit
++        npart = S.Zero
++        print(f"   Updated ipart: {ipart}")
++        print(f"   Updated npart: {npart}")
++    except (PrecisionExhausted, NotImplementedError) as e:
++        print(f"   get_integer_part failed: {e}")
++else:
++    print(f"5. Cannot evaluate npart numerically")
++
++# Step 5: Combine spart and npart
++spart += npart
++print(f"6. After spart += npart: spart = {spart}")
++
++# Step 6: Final return logic
++if not spart:
++    result = ipart
++    print(f"7. Return ipart: {result}")
++elif spart.is_imaginary or (S.ImaginaryUnit*spart).is_real:
++    result = ipart + ceiling(im(spart), evaluate=False)*S.ImaginaryUnit
++    print(f"7. Return ipart + ceiling(im(spart))*I: {result}")
++elif isinstance(spart, (ceiling,)):
++    result = ipart + spart
++    print(f"7. Return ipart + spart: {result}")
++else:
++    result = ipart + ceiling(spart, evaluate=False)
++    print(f"7. Return ipart + ceiling(spart, evaluate=False): {result}")
++
++print(f"\nPredicted result: {result}")
++
++# Now let's see what actually happens
++actual_result = ceiling.eval(add_inside)
++print(f"Actual ceiling.eval result: {actual_result}")
++
++# And what ceiling() returns
++ceiling_result = ceiling(add_inside)
++print(f"ceiling() result: {ceiling_result}")
++
++print(f"\nAre they equal?")
++print(f"Predicted == Actual eval: {result == actual_result}")
++print(f"Predicted == ceiling(): {result == ceiling_result}")
++print(f"Actual eval == ceiling(): {actual_result == ceiling_result}")
+\ No newline at end of file
+diff --git a/debug_deeper.py b/debug_deeper.py
+new file mode 100644
+index 0000000000..006702a332
+--- /dev/null
++++ b/debug_deeper.py
+@@ -0,0 +1,57 @@
++#!/usr/bin/env python3
++
++import sympy
++from sympy import ceiling, Symbol, Add, Mul, S, Rational
++
++x = Symbol('x')
++
++print("Debugging deeper:")
++print("=" * 50)
++
++# Let's recreate the exact structure from evaluate=False
++# The issue is that when evaluate=False, we get: 4*(ceiling(x/4) + (-1)*3*1/4)
++# This means the ceiling is applied to x/4, not to x/4 - 3/4
++
++# Let's see what happens when we have ceiling(x/4) + something
++ceiling_x_4 = ceiling(x/4)
++print(f"ceiling(x/4): {ceiling_x_4}")
++
++# The problematic expression from evaluate=False
++problematic = ceiling_x_4 + (-1)*3*Rational(1,4)
++print(f"ceiling(x/4) + (-1)*3*1/4: {problematic}")
++print(f"Simplified: {problematic.simplify()}")
++
++# Now multiply by 4
++result = 4 * problematic
++print(f"4 * (ceiling(x/4) + (-1)*3*1/4): {result}")
++print(f"Simplified: {result.simplify()}")
++
++# Compare with the correct expression
++correct = 4 * ceiling(x/4 - Rational(3,4))
++print(f"4 * ceiling(x/4 - 3/4): {correct}")
++print(f"Simplified: {correct.simplify()}")
++
++print("\nThe issue is that when evaluate=False:")
++print("'4*ceiling(x/4 - 3/4)' becomes '4*(ceiling(x/4) + (-1)*3*1/4)'")
++print("instead of '4*ceiling(x/4 - 3/4)'")
++
++# Let's see what the parser actually produces
++print("\nParsing with evaluate=False:")
++parsed_false = sympy.sympify('4*ceiling(x/4 - 3/4)', evaluate=False)
++print(f"Result: {parsed_false}")
++print(f"Type: {type(parsed_false)}")
++print(f"Args: {parsed_false.args}")
++
++# Let's look at the second argument more closely
++second_arg = parsed_false.args[1]
++print(f"Second arg: {second_arg}")
++print(f"Second arg type: {type(second_arg)}")
++print(f"Second arg args: {second_arg.args}")
++
++# Check if it's an Add
++if isinstance(second_arg, Add):
++    print("Second arg is an Add:")
++    for i, arg in enumerate(second_arg.args):
++        print(f"  arg[{i}]: {arg} (type: {type(arg)})")
++        if hasattr(arg, 'func') and arg.func == ceiling:
++            print(f"    This is a ceiling function with args: {arg.args}")
+\ No newline at end of file
+diff --git a/debug_discrepancy.py b/debug_discrepancy.py
+new file mode 100644
+index 0000000000..58c36618c5
+--- /dev/null
++++ b/debug_discrepancy.py
+@@ -0,0 +1,67 @@
++#!/usr/bin/env python3
++
++import sympy
++from sympy import ceiling, Symbol, Add, Mul, S, Rational
++
++x = Symbol('x')
++
++print("Debugging the is_integer discrepancy:")
++print("=" * 50)
++
++# Let's construct the exact same Add expression and examine its terms
++term1 = Mul(x, sympy.Pow(4, -1, evaluate=False), evaluate=False)
++term2 = Mul(-1, Mul(3, sympy.Pow(4, -1, evaluate=False), evaluate=False), evaluate=False)
++exact_add = Add(term1, term2, evaluate=False)
++
++print(f"exact_add: {exact_add}")
++print(f"exact_add.args: {exact_add.args}")
++
++# Let's check each term individually
++for i, term in enumerate(exact_add.args):
++    print(f"\nTerm {i}: {term}")
++    print(f"  Type: {type(term)}")
++    print(f"  is_integer: {term.is_integer}")
++    print(f"  repr: {repr(term)}")
++    
++    # Let's also check if it's equal to -3/4
++    if term == Rational(-3, 4):
++        print(f"  This term equals Rational(-3, 4)")
++    
++    # And let's see what Add.make_args gives us
++    if hasattr(term, 'args'):
++        print(f"  args: {term.args}")
++
++# Let's also check what Add.make_args returns
++terms = Add.make_args(exact_add)
++print(f"\nAdd.make_args(exact_add): {terms}")
++
++for i, term in enumerate(terms):
++    print(f"\nMake_args term {i}: {term}")
++    print(f"  Type: {type(term)}")
++    print(f"  is_integer: {term.is_integer}")
++    print(f"  repr: {repr(term)}")
++
++# Let's also try to reproduce the exact issue by calling ceiling.eval directly
++print(f"\nCalling ceiling.eval directly:")
++result = ceiling.eval(exact_add)
++print(f"Result: {result}")
++
++# Let's also check what happens with a simpler case
++simple_add = x + (-1)
++print(f"\nSimple case: {simple_add}")
++print(f"ceiling(simple_add): {ceiling(simple_add)}")
++
++terms_simple = Add.make_args(simple_add)
++print(f"Add.make_args(simple_add): {terms_simple}")
++for i, term in enumerate(terms_simple):
++    print(f"  Term {i}: {term}, is_integer: {term.is_integer}")
++
++# And an even simpler case
++very_simple = x + Rational(-1, 1)
++print(f"\nVery simple case: {very_simple}")
++print(f"ceiling(very_simple): {ceiling(very_simple)}")
++
++terms_very_simple = Add.make_args(very_simple)
++print(f"Add.make_args(very_simple): {terms_very_simple}")
++for i, term in enumerate(terms_very_simple):
++    print(f"  Term {i}: {term}, is_integer: {term.is_integer}")
+\ No newline at end of file
+diff --git a/debug_evaluation.py b/debug_evaluation.py
+new file mode 100644
+index 0000000000..d01c553bc8
+--- /dev/null
++++ b/debug_evaluation.py
+@@ -0,0 +1,89 @@
++#!/usr/bin/env python3
++
++import sympy
++from sympy import ceiling, Symbol, Add, Mul, S, Rational
++
++x = Symbol('x')
++
++print("Debugging the evaluation issue:")
++print("=" * 50)
++
++# Let's manually construct the Add expression that should be passed to ceiling
++print("1. Manual construction of the problematic Add:")
++
++# This is what should be passed to ceiling: Add(x, Mul(-1, 1, evaluate=False), evaluate=False)
++add_expr = Add(x, Mul(-1, 1, evaluate=False), evaluate=False)
++print(f"   add_expr: {add_expr}")
++print(f"   add_expr type: {type(add_expr)}")
++
++# Now let's see what ceiling does with this
++ceiling_result = ceiling(add_expr)
++print(f"   ceiling(add_expr): {ceiling_result}")
++
++# Let's also try with the exact structure from our problematic case
++print("\n2. Exact structure from problematic case:")
++# From the AST, we have: Add(Mul(x, Pow(4, -1)), Mul(-1, Mul(3, Pow(4, -1))))
++term1 = Mul(x, sympy.Pow(4, -1, evaluate=False), evaluate=False)
++term2 = Mul(-1, Mul(3, sympy.Pow(4, -1, evaluate=False), evaluate=False), evaluate=False)
++exact_add = Add(term1, term2, evaluate=False)
++print(f"   exact_add: {exact_add}")
++print(f"   ceiling(exact_add): {ceiling(exact_add)}")
++
++# Let's also see what happens if we don't use evaluate=False in the inner expressions
++print("\n3. Without evaluate=False in inner expressions:")
++simple_add = Add(x/4, -Rational(3,4), evaluate=False)
++print(f"   simple_add: {simple_add}")
++print(f"   ceiling(simple_add): {ceiling(simple_add)}")
++
++# Let's trace through what ceiling.eval does with the exact_add
++print("\n4. Tracing ceiling.eval with exact_add:")
++print(f"   exact_add: {exact_add}")
++print(f"   exact_add.args: {exact_add.args}")
++
++# Let's see what Add.make_args returns
++terms = Add.make_args(exact_add)
++print(f"   Add.make_args(exact_add): {terms}")
++
++# Now let's manually trace through the ceiling.eval logic
++from sympy import im
++from sympy.core.evalf import get_integer_part, PrecisionExhausted
++from sympy.core.numbers import Integer
++
++ipart = npart = spart = S.Zero
++
++for t in terms:
++    print(f"   term: {t}")
++    print(f"     is_integer: {t.is_integer}")
++    print(f"     has Symbol: {t.has(Symbol)}")
++    
++    if t.is_integer or (t.is_imaginary and im(t).is_integer):
++        ipart += t
++        print(f"     -> added to ipart: {ipart}")
++    elif t.has(Symbol):
++        spart += t
++        print(f"     -> added to spart: {spart}")
++    else:
++        npart += t
++        print(f"     -> added to npart: {npart}")
++
++print(f"   Final: ipart={ipart}, npart={npart}, spart={spart}")
++
++# The key step: spart += npart
++spart += npart
++print(f"   After spart += npart: spart={spart}")
++
++# And the final return
++if not spart:
++    result = ipart
++elif spart.is_imaginary or (S.ImaginaryUnit*spart).is_real:
++    result = ipart + ceiling(im(spart), evaluate=False)*S.ImaginaryUnit
++elif isinstance(spart, (ceiling,)):
++    result = ipart + spart
++else:
++    result = ipart + ceiling(spart, evaluate=False)
++
++print(f"   Final result: {result}")
++
++# Let's also check what the actual ceiling.eval returns
++actual_result = ceiling.eval(exact_add)
++print(f"   Actual ceiling.eval result: {actual_result}")
+\ No newline at end of file
+diff --git a/debug_exact_mul.py b/debug_exact_mul.py
+new file mode 100644
+index 0000000000..19ed21654c
+--- /dev/null
++++ b/debug_exact_mul.py
+@@ -0,0 +1,97 @@
++#!/usr/bin/env python3
++
++import sympy
++from sympy import ceiling, Symbol, Add, Mul, S, Rational
++
++x = Symbol('x')
++
++print("Debugging the exact Mul object:")
++print("=" * 40)
++
++# Let's reproduce the exact parsing that leads to the problematic Mul
++expr_false = sympy.sympify('4*ceiling(x/4 - 3/4)', evaluate=False)
++print(f"expr_false: {expr_false}")
++
++# Get the Add part
++add_part = expr_false.args[1]
++print(f"add_part: {add_part}")
++print(f"add_part.args: {add_part.args}")
++
++# Get the problematic term
++problematic_term = None
++for arg in add_part.args:
++    if not arg.has(Symbol):
++        problematic_term = arg
++        break
++
++if problematic_term:
++    print(f"\nProblematic term: {problematic_term}")
++    print(f"Type: {type(problematic_term)}")
++    print(f"is_integer: {problematic_term.is_integer}")
++    print(f"Args: {problematic_term.args}")
++    print(f"Repr: {repr(problematic_term)}")
++    
++    # Let's check each arg of the Mul
++    if hasattr(problematic_term, 'args'):
++        for i, arg in enumerate(problematic_term.args):
++            print(f"  Arg {i}: {arg}")
++            print(f"    Type: {type(arg)}")
++            print(f"    is_integer: {arg.is_integer}")
++            print(f"    Repr: {repr(arg)}")
++
++# Let's also try to manually construct the same structure
++print(f"\nManual construction:")
++manual_mul = Mul(-1, 3, Rational(1, 4), evaluate=False)
++print(f"Mul(-1, 3, 1/4, evaluate=False): {manual_mul}")
++print(f"is_integer: {manual_mul.is_integer}")
++
++# Let's also check what happens when we parse just the problematic part
++problematic_str = '(-1)*3*1/4'
++problematic_parsed = sympy.sympify(problematic_str, evaluate=False)
++print(f"\nsympify('(-1)*3*1/4', evaluate=False): {problematic_parsed}")
++print(f"Type: {type(problematic_parsed)}")
++print(f"is_integer: {problematic_parsed.is_integer}")
++
++# And let's see what the ceiling function actually receives
++print(f"\nWhat ceiling receives:")
++ceiling_arg = add_part
++print(f"ceiling_arg: {ceiling_arg}")
++
++# Let's manually call ceiling.eval to see the exact flow
++print(f"\nManual ceiling.eval trace:")
++terms = Add.make_args(ceiling_arg)
++print(f"terms: {terms}")
++
++from sympy import im
++ipart = npart = spart = S.Zero
++
++for t in terms:
++    print(f"\nProcessing term: {t}")
++    print(f"  Type: {type(t)}")
++    print(f"  is_integer: {t.is_integer}")
++    print(f"  is_imaginary: {t.is_imaginary}")
++    print(f"  has Symbol: {t.has(Symbol)}")
++    
++    if t.is_integer or (t.is_imaginary and im(t).is_integer):
++        ipart += t
++        print(f"  -> Added to ipart: {ipart}")
++    elif t.has(Symbol):
++        spart += t
++        print(f"  -> Added to spart: {spart}")
++    else:
++        npart += t
++        print(f"  -> Added to npart: {npart}")
++
++print(f"\nFinal classification:")
++print(f"  ipart: {ipart}")
++print(f"  npart: {npart}")
++print(f"  spart: {spart}")
++
++# The final result
++spart += npart
++final_result = ipart + ceiling(spart, evaluate=False)
++print(f"\nFinal result: {final_result}")
++
++# Let's also check what the actual ceiling.eval returns
++actual_result = ceiling.eval(ceiling_arg)
++print(f"Actual ceiling.eval: {actual_result}")
+\ No newline at end of file
+diff --git a/debug_fraction.py b/debug_fraction.py
+new file mode 100644
+index 0000000000..b84b49e3e4
+--- /dev/null
++++ b/debug_fraction.py
+@@ -0,0 +1,134 @@
++#!/usr/bin/env python3
++
++import sympy
++from sympy import Mul, Rational, Pow, fraction, S
++
++print("Debugging the fraction function:")
++print("=" * 40)
++
++# Let's construct the problematic Mul object
++three_div_4 = Mul(3, Pow(4, -1, evaluate=False), evaluate=False)
++neg_three_div_4 = Mul(-1, three_div_4, evaluate=False)
++
++print(f"neg_three_div_4: {neg_three_div_4}")
++print(f"neg_three_div_4.args: {neg_three_div_4.args}")
++
++# Let's see what fraction returns
++n, d = fraction(neg_three_div_4, exact=True)
++print(f"\nfraction(neg_three_div_4, exact=True):")
++print(f"  n (numerator): {n}")
++print(f"  d (denominator): {d}")
++print(f"  d is S.One: {d is S.One}")
++print(f"  d == S.One: {d == S.One}")
++
++# Let's also check the _eval_is_rational result
++is_rational = neg_three_div_4._eval_is_rational()
++print(f"\n_eval_is_rational(): {is_rational}")
++
++# Let's trace through the _eval_is_integer logic
++print(f"\nTracing _eval_is_integer logic:")
++print(f"1. is_rational = {is_rational}")
++if is_rational is False:
++    print("2. Return False (not rational)")
++else:
++    print("2. Continue (is rational)")
++    print(f"3. n, d = fraction(self, exact=True) = {n}, {d}")
++    if is_rational:
++        if d is S.One:
++            print("4. d is S.One, return True")
++        else:
++            print(f"4. d is not S.One (d = {d})")
++    
++    # Continue with the rest of the logic
++    print(f"5. d.is_even: {d.is_even}")
++    if d.is_even:
++        print(f"6. d.is_prime: {d.is_prime}")
++        if d.is_prime:
++            print(f"7. Return n.is_even: {n.is_even}")
++        else:
++            print(f"7. n.is_odd: {n.is_odd}")
++            if n.is_odd:
++                print("8. Return False")
++    
++    print(f"9. n == d: {n == d}")
++    if n == d:
++        from sympy.logic.boolalg import fuzzy_and, fuzzy_not
++        from sympy.core.numbers import Float
++        atoms_float = bool(neg_three_div_4.atoms(Float))
++        d_is_zero = d.is_zero
++        print(f"10. atoms(Float): {atoms_float}")
++        print(f"11. d.is_zero: {d_is_zero}")
++        result = fuzzy_and([not atoms_float, fuzzy_not(d_is_zero)])
++        print(f"12. fuzzy_and result: {result}")
++
++# Let's also check what happens with a simpler case that works correctly
++print(f"\n" + "="*40)
++print("Checking a simpler case that works correctly:")
++
++simple_case = Mul(-1, Rational(1, 2), evaluate=False)
++print(f"simple_case: {simple_case}")
++print(f"simple_case.is_integer: {simple_case.is_integer}")
++
++n_simple, d_simple = fraction(simple_case, exact=True)
++print(f"fraction(simple_case): n={n_simple}, d={d_simple}")
++print(f"d_simple is S.One: {d_simple is S.One}")
++
++# And let's check what happens with the three_div_4 part alone
++print(f"\n" + "="*40)
++print("Checking three_div_4 alone:")
++
++print(f"three_div_4: {three_div_4}")
++print(f"three_div_4.is_integer: {three_div_4.is_integer}")
++
++n_three, d_three = fraction(three_div_4, exact=True)
++print(f"fraction(three_div_4): n={n_three}, d={d_three}")
++print(f"d_three is S.One: {d_three is S.One}")
++
++# Let's also check what happens if we construct it differently
++print(f"\n" + "="*40)
++print("Alternative construction:")
++
++alt_neg = Mul(-1, Rational(3, 4), evaluate=False)
++print(f"Mul(-1, Rational(3, 4)): {alt_neg}")
++print(f"is_integer: {alt_neg.is_integer}")
++
++n_alt, d_alt = fraction(alt_neg, exact=True)
++print(f"fraction(alt_neg): n={n_alt}, d={d_alt}")
++print(f"d_alt is S.One: {d_alt is S.One}")
++
++# The key question: why does fraction return d=1 for our problematic case?
++print(f"\n" + "="*40)
++print("Key question: Why does fraction return d=1?")
++
++print(f"neg_three_div_4: {neg_three_div_4}")
++print(f"neg_three_div_4.args: {neg_three_div_4.args}")
++
++# Let's check the structure more carefully
++arg0, arg1 = neg_three_div_4.args
++print(f"arg0: {arg0} (type: {type(arg0)})")
++print(f"arg1: {arg1} (type: {type(arg1)})")
++
++if hasattr(arg1, 'args'):
++    print(f"arg1.args: {arg1.args}")
++    for i, subarg in enumerate(arg1.args):
++        print(f"  subarg {i}: {subarg} (type: {type(subarg)})")
++
++# Let's also manually compute what the fraction should be
++print(f"\nManual computation:")
++print(f"neg_three_div_4 should be -3/4")
++print(f"So numerator should be -3, denominator should be 4")
++print(f"But fraction() returned n={n}, d={d}")
++
++# Let's see if there's an issue with how the Mul is structured
++print(f"\nMul structure analysis:")
++print(f"neg_three_div_4 = Mul(-1, Mul(3, Pow(4, -1)))")
++print(f"This should be equivalent to Mul(-1, 3, Pow(4, -1))")
++
++# Let's try flattening it
++flattened = Mul(-1, 3, Pow(4, -1, evaluate=False), evaluate=False)
++print(f"flattened: {flattened}")
++print(f"flattened.is_integer: {flattened.is_integer}")
++
++n_flat, d_flat = fraction(flattened, exact=True)
++print(f"fraction(flattened): n={n_flat}, d={d_flat}")
++print(f"d_flat is S.One: {d_flat is S.One}")
+\ No newline at end of file
+diff --git a/debug_issue.py b/debug_issue.py
+new file mode 100644
+index 0000000000..9f8fcccc23
+--- /dev/null
++++ b/debug_issue.py
+@@ -0,0 +1,76 @@
++#!/usr/bin/env python3
++
++import sympy
++from sympy import ceiling, Symbol, Add, Mul
++
++x = Symbol('x')
++
++print("Debugging the ceiling issue:")
++print("=" * 50)
++
++# Test case 1: evaluate=False
++print("\n1. With evaluate=False:")
++expr1 = sympy.sympify('4*ceiling(x/4 - 3/4)', evaluate=False)
++print(f"Original expression: {expr1}")
++print(f"Expression type: {type(expr1)}")
++print(f"Expression args: {expr1.args}")
++
++# Let's look at the ceiling part specifically
++ceiling_part = None
++for arg in expr1.args:
++    if hasattr(arg, 'func') and arg.func == ceiling:
++        ceiling_part = arg
++        break
++    elif hasattr(arg, 'args'):
++        for subarg in arg.args:
++            if hasattr(subarg, 'func') and subarg.func == ceiling:
++                ceiling_part = subarg
++                break
++
++if ceiling_part:
++    print(f"Ceiling part: {ceiling_part}")
++    print(f"Ceiling args: {ceiling_part.args}")
++
++simplified1 = expr1.simplify()
++print(f"After simplify: {simplified1}")
++
++print("\n2. With evaluate=True:")
++expr2 = sympy.sympify('4*ceiling(x/4 - 3/4)', evaluate=True)
++print(f"Original expression: {expr2}")
++print(f"Expression type: {type(expr2)}")
++print(f"Expression args: {expr2.args}")
++
++# Let's look at the ceiling part specifically
++ceiling_part2 = None
++for arg in expr2.args:
++    if hasattr(arg, 'func') and arg.func == ceiling:
++        ceiling_part2 = arg
++        break
++
++if ceiling_part2:
++    print(f"Ceiling part: {ceiling_part2}")
++    print(f"Ceiling args: {ceiling_part2.args}")
++
++simplified2 = expr2.simplify()
++print(f"After simplify: {simplified2}")
++
++print("\n3. Manual construction:")
++# Let's manually construct the expression to see what happens
++manual_expr = 4 * ceiling(x/4 - sympy.Rational(3, 4))
++print(f"Manual expression: {manual_expr}")
++print(f"Manual simplified: {manual_expr.simplify()}")
++
++print("\n4. Testing ceiling evaluation directly:")
++# Test ceiling evaluation directly
++ceiling_expr1 = ceiling(x/4 - sympy.Rational(3, 4))
++print(f"ceiling(x/4 - 3/4): {ceiling_expr1}")
++
++# Test with Add structure like in evaluate=False case
++add_expr = x/4 + (-1)*3/4
++ceiling_expr2 = ceiling(add_expr)
++print(f"ceiling(x/4 + (-1)*3/4): {ceiling_expr2}")
++print(f"Are they equal? {ceiling_expr1 == ceiling_expr2}")
++
++# Test simplification of each
++print(f"ceiling(x/4 - 3/4).simplify(): {ceiling_expr1.simplify()}")
++print(f"ceiling(x/4 + (-1)*3/4).simplify(): {ceiling_expr2.simplify()}")
+\ No newline at end of file
+diff --git a/debug_mul_integer.py b/debug_mul_integer.py
+new file mode 100644
+index 0000000000..987c857560
+--- /dev/null
++++ b/debug_mul_integer.py
+@@ -0,0 +1,64 @@
++#!/usr/bin/env python3
++
++import sympy
++from sympy import Mul, Rational
++
++print("Debugging Mul.is_integer:")
++print("=" * 30)
++
++# Let's check the specific Mul that's causing issues
++mul_obj = Mul(-1, Rational(3, 4))
++print(f"Mul(-1, 3/4): {mul_obj}")
++print(f"Type: {type(mul_obj)}")
++print(f"is_integer: {mul_obj.is_integer}")
++print(f"Args: {mul_obj.args}")
++
++# Let's also check the individual args
++for i, arg in enumerate(mul_obj.args):
++    print(f"  Arg {i}: {arg}, type: {type(arg)}, is_integer: {arg.is_integer}")
++
++# Let's check if this is a general issue with Mul
++mul_obj2 = Mul(-1, Rational(1, 2))
++print(f"\nMul(-1, 1/2): {mul_obj2}")
++print(f"is_integer: {mul_obj2.is_integer}")
++
++mul_obj3 = Mul(-1, 2)
++print(f"\nMul(-1, 2): {mul_obj3}")
++print(f"is_integer: {mul_obj3.is_integer}")
++
++mul_obj4 = Mul(2, Rational(1, 2))
++print(f"\nMul(2, 1/2): {mul_obj4}")
++print(f"is_integer: {mul_obj4.is_integer}")
++
++# Let's also check what happens when we create it with evaluate=False
++mul_obj5 = Mul(-1, Rational(3, 4), evaluate=False)
++print(f"\nMul(-1, 3/4, evaluate=False): {mul_obj5}")
++print(f"is_integer: {mul_obj5.is_integer}")
++
++# And let's see what the actual value is
++print(f"\nActual values:")
++print(f"Mul(-1, 3/4) = {float(mul_obj)}")
++print(f"Is it actually an integer? {float(mul_obj).is_integer()}")
++
++# Let's also check the _eval_is_integer method if it exists
++if hasattr(mul_obj, '_eval_is_integer'):
++    print(f"\n_eval_is_integer method exists")
++    print(f"_eval_is_integer(): {mul_obj._eval_is_integer()}")
++else:
++    print(f"\n_eval_is_integer method does not exist")
++
++# Let's check the source of is_integer for Mul
++print(f"\nMul.is_integer property: {Mul.is_integer}")
++print(f"Type: {type(Mul.is_integer)}")
++
++# Let's also manually check the logic
++# For a Mul to be integer, all args should be rational and the product should be integer
++print(f"\nManual check:")
++print(f"All args rational: {all(arg.is_rational for arg in mul_obj.args)}")
++print(f"Product is integer: {(mul_obj.p % mul_obj.q == 0) if hasattr(mul_obj, 'p') and hasattr(mul_obj, 'q') else 'N/A'}")
++
++# Let's see what the actual rational representation is
++if hasattr(mul_obj, 'as_numer_denom'):
++    numer, denom = mul_obj.as_numer_denom()
++    print(f"as_numer_denom: {numer}/{denom}")
++    print(f"numer % denom == 0: {numer % denom == 0}")
+\ No newline at end of file
+diff --git a/debug_mul_is_integer.py b/debug_mul_is_integer.py
+new file mode 100644
+index 0000000000..f0af085e71
+--- /dev/null
++++ b/debug_mul_is_integer.py
+@@ -0,0 +1,117 @@
++#!/usr/bin/env python3
++
++import sympy
++from sympy import Mul, Rational, Pow
++
++print("Debugging why Mul(-3/4) has is_integer=True:")
++print("=" * 50)
++
++# Let's construct the exact Mul object that's causing issues
++three_div_4 = Mul(3, Pow(4, -1, evaluate=False), evaluate=False)
++neg_three_div_4 = Mul(-1, three_div_4, evaluate=False)
++
++print(f"three_div_4: {three_div_4}")
++print(f"three_div_4 type: {type(three_div_4)}")
++print(f"three_div_4.is_integer: {three_div_4.is_integer}")
++
++print(f"\nneg_three_div_4: {neg_three_div_4}")
++print(f"neg_three_div_4 type: {type(neg_three_div_4)}")
++print(f"neg_three_div_4.is_integer: {neg_three_div_4.is_integer}")
++print(f"neg_three_div_4 args: {neg_three_div_4.args}")
++
++# Let's check each arg of neg_three_div_4
++for i, arg in enumerate(neg_three_div_4.args):
++    print(f"  Arg {i}: {arg}")
++    print(f"    Type: {type(arg)}")
++    print(f"    is_integer: {arg.is_integer}")
++    if hasattr(arg, 'args'):
++        print(f"    Args: {arg.args}")
++
++# Let's also check what the actual value is
++print(f"\nActual value: {float(neg_three_div_4)}")
++print(f"Is actually integer: {float(neg_three_div_4).is_integer()}")
++
++# Let's check the _eval_is_integer method for Mul
++print(f"\nMul._eval_is_integer method:")
++if hasattr(Mul, '_eval_is_integer'):
++    print(f"Method exists: {Mul._eval_is_integer}")
++    # Let's try to call it manually
++    try:
++        result = neg_three_div_4._eval_is_integer()
++        print(f"_eval_is_integer() result: {result}")
++    except Exception as e:
++        print(f"Error calling _eval_is_integer(): {e}")
++else:
++    print("Method does not exist")
++
++# Let's also check the is_integer property
++print(f"\nMul.is_integer property: {Mul.is_integer}")
++
++# Let's try to understand the logic by looking at simpler cases
++print(f"\nSimpler cases:")
++
++# Case 1: Mul(-1, 1/2)
++case1 = Mul(-1, Rational(1, 2), evaluate=False)
++print(f"Mul(-1, 1/2): {case1}")
++print(f"is_integer: {case1.is_integer}")
++
++# Case 2: Mul(-1, 2)
++case2 = Mul(-1, 2, evaluate=False)
++print(f"Mul(-1, 2): {case2}")
++print(f"is_integer: {case2.is_integer}")
++
++# Case 3: Mul(2, 1/2)
++case3 = Mul(2, Rational(1, 2), evaluate=False)
++print(f"Mul(2, 1/2): {case3}")
++print(f"is_integer: {case3.is_integer}")
++
++# Case 4: Mul(3, 1/4)
++case4 = Mul(3, Rational(1, 4), evaluate=False)
++print(f"Mul(3, 1/4): {case4}")
++print(f"is_integer: {case4.is_integer}")
++
++# Case 5: The exact three_div_4 from our case
++print(f"\nthree_div_4 detailed:")
++print(f"three_div_4: {three_div_4}")
++print(f"three_div_4.args: {three_div_4.args}")
++for i, arg in enumerate(three_div_4.args):
++    print(f"  Arg {i}: {arg} (type: {type(arg)}, is_integer: {arg.is_integer})")
++
++# Let's also check what happens when we construct it differently
++alt_three_div_4 = Mul(3, Rational(1, 4), evaluate=False)
++print(f"\nAlternative construction:")
++print(f"Mul(3, Rational(1, 4)): {alt_three_div_4}")
++print(f"is_integer: {alt_three_div_4.is_integer}")
++
++alt_neg_three_div_4 = Mul(-1, alt_three_div_4, evaluate=False)
++print(f"Mul(-1, alt_three_div_4): {alt_neg_three_div_4}")
++print(f"is_integer: {alt_neg_three_div_4.is_integer}")
++
++# Let's check if the issue is with the Pow(4, -1) part
++pow_part = Pow(4, -1, evaluate=False)
++print(f"\nPow(4, -1, evaluate=False): {pow_part}")
++print(f"is_integer: {pow_part.is_integer}")
++print(f"Type: {type(pow_part)}")
++
++# And let's see what happens when we use this in a Mul
++mul_with_pow = Mul(3, pow_part, evaluate=False)
++print(f"Mul(3, Pow(4, -1)): {mul_with_pow}")
++print(f"is_integer: {mul_with_pow.is_integer}")
++
++# Final test: let's see what the exact structure from our Add gives us
++from sympy import Symbol, Add
++x = Symbol('x')
++x_div_4 = Mul(x, pow_part, evaluate=False)
++add_exact = Add(x_div_4, neg_three_div_4, evaluate=False)
++print(f"\nExact Add structure:")
++print(f"add_exact: {add_exact}")
++print(f"add_exact.args: {add_exact.args}")
++
++for i, arg in enumerate(add_exact.args):
++    print(f"  Arg {i}: {arg}")
++    print(f"    is_integer: {arg.is_integer}")
++    print(f"    Type: {type(arg)}")
++    if hasattr(arg, 'args'):
++        print(f"    Args: {arg.args}")
++        for j, subarg in enumerate(arg.args):
++            print(f"      Subarg {j}: {subarg} (is_integer: {subarg.is_integer})")
+\ No newline at end of file
+diff --git a/debug_parsing.py b/debug_parsing.py
+new file mode 100644
+index 0000000000..a4984da9c7
+--- /dev/null
++++ b/debug_parsing.py
+@@ -0,0 +1,57 @@
++#!/usr/bin/env python3
++
++import sympy
++import ast
++from sympy.parsing.sympy_parser import parse_expr, evaluateFalse
++
++print("Debugging the parsing issue:")
++print("=" * 50)
++
++# Let's see what the AST looks like before and after transformation
++s = '4*ceiling(x/4 - 3/4)'
++
++print(f"Original string: {s}")
++
++# Parse the AST without transformation
++original_ast = ast.parse(s, mode='eval')
++print(f"Original AST: {ast.dump(original_ast)}")
++
++# Apply the evaluateFalse transformation
++transformed_code = evaluateFalse(s)
++print(f"Transformed AST: {ast.dump(transformed_code)}")
++
++# Let's also see what the intermediate steps look like
++print("\nStep by step:")
++
++# Parse with evaluate=True
++expr_true = sympy.sympify(s, evaluate=True)
++print(f"evaluate=True: {expr_true}")
++
++# Parse with evaluate=False
++expr_false = sympy.sympify(s, evaluate=False)
++print(f"evaluate=False: {expr_false}")
++
++# Let's manually trace through what happens
++print("\nManual tracing:")
++print("The string '4*ceiling(x/4 - 3/4)' should be parsed as:")
++print("  Mul(4, ceiling(Sub(Div(x, 4), Div(3, 4))))")
++print("But with evaluate=False, Sub gets transformed to Add with negative term:")
++print("  Mul(4, ceiling(Add(Div(x, 4), Mul(-1, Div(3, 4)))))")
++
++# Let's see if we can reproduce this step by step
++print("\nLet's see what happens if we manually construct the problematic expression:")
++x = sympy.Symbol('x')
++
++# This is what we should get
++correct = 4 * sympy.ceiling(x/4 - sympy.Rational(3,4))
++print(f"Correct: {correct}")
++
++# This is what we actually get with evaluate=False
++# The issue is that the parser is somehow extracting the constant from inside the ceiling
++problematic_inner = sympy.ceiling(x/4) + (-1)*sympy.Rational(3,4)
++problematic = 4 * problematic_inner
++print(f"Problematic: {problematic}")
++
++print(f"Are they equal? {correct == problematic}")
++print(f"Correct simplified: {correct.simplify()}")
++print(f"Problematic simplified: {problematic.simplify()}")
+\ No newline at end of file
+diff --git a/debug_parsing_detailed.py b/debug_parsing_detailed.py
+new file mode 100644
+index 0000000000..da77ff1fc0
+--- /dev/null
++++ b/debug_parsing_detailed.py
+@@ -0,0 +1,108 @@
++#!/usr/bin/env python3
++
++import ast
++import sympy
++from sympy.parsing.sympy_parser import parse_expr, evaluateFalse, eval_expr
++
++print("Detailed parsing debug:")
++print("=" * 30)
++
++s = '4*ceiling(x/4 - 3/4)'
++print(f"Original string: {s}")
++
++# Step 1: Get the transformed AST
++transformed_ast = evaluateFalse(s)
++print(f"\nTransformed AST:")
++print(ast.dump(transformed_ast, indent=2))
++
++# Step 2: Compile and evaluate the AST
++code = compile(transformed_ast, '<string>', 'eval')
++print(f"\nCompiled code: {code}")
++
++# Step 3: Evaluate with the right context
++local_dict = {}
++global_dict = {}
++exec('from sympy import *', global_dict)
++
++# Add x to the global dict
++global_dict['x'] = sympy.Symbol('x')
++
++result = eval_expr(code, local_dict, global_dict)
++print(f"\nEvaluated result: {result}")
++print(f"Type: {type(result)}")
++
++# Let's also manually evaluate the AST step by step
++print(f"\nManual AST evaluation:")
++
++# The transformed AST should be something like:
++# Mul(4, ceiling(Add(Mul(x, Pow(4, -1)), Mul(-1, Mul(3, Pow(4, -1))))), evaluate=False)
++
++# Let's construct this manually
++x = sympy.Symbol('x')
++
++# Inner parts
++x_div_4 = sympy.Mul(x, sympy.Pow(4, -1, evaluate=False), evaluate=False)
++print(f"x/4 part: {x_div_4}")
++
++three_div_4 = sympy.Mul(3, sympy.Pow(4, -1, evaluate=False), evaluate=False)
++print(f"3/4 part: {three_div_4}")
++
++neg_three_div_4 = sympy.Mul(-1, three_div_4, evaluate=False)
++print(f"-3/4 part: {neg_three_div_4}")
++
++# The Add inside ceiling
++add_inside = sympy.Add(x_div_4, neg_three_div_4, evaluate=False)
++print(f"Add inside ceiling: {add_inside}")
++
++# The ceiling
++ceiling_part = sympy.ceiling(add_inside)
++print(f"Ceiling part: {ceiling_part}")
++
++# The final multiplication
++final_result = sympy.Mul(4, ceiling_part, evaluate=False)
++print(f"Final result: {final_result}")
++
++# Let's see what happens when we simplify each step
++print(f"\nSimplification at each step:")
++print(f"x_div_4 simplified: {x_div_4.simplify()}")
++print(f"three_div_4 simplified: {three_div_4.simplify()}")
++print(f"neg_three_div_4 simplified: {neg_three_div_4.simplify()}")
++print(f"add_inside simplified: {add_inside.simplify()}")
++print(f"ceiling_part simplified: {ceiling_part.simplify()}")
++print(f"final_result simplified: {final_result.simplify()}")
++
++# Let's also check what happens if we don't use evaluate=False in the inner parts
++print(f"\nWithout evaluate=False in inner parts:")
++x_div_4_eval = x / 4
++three_div_4_eval = sympy.Rational(3, 4)
++add_inside_eval = x_div_4_eval - three_div_4_eval
++ceiling_part_eval = sympy.ceiling(add_inside_eval)
++final_result_eval = 4 * ceiling_part_eval
++
++print(f"add_inside_eval: {add_inside_eval}")
++print(f"ceiling_part_eval: {ceiling_part_eval}")
++print(f"final_result_eval: {final_result_eval}")
++print(f"final_result_eval simplified: {final_result_eval.simplify()}")
++
++# The key question: why does the parsing create ceiling(x/4) + something instead of ceiling(x/4 - 3/4)?
++print(f"\nKey question: Why does parsing create the wrong structure?")
++print(f"Expected: 4 * ceiling(x/4 - 3/4)")
++print(f"Actual: 4 * (ceiling(x/4) + (-1)*3*1/4)")
++
++# Let's check if there's something wrong with how the AST is being evaluated
++print(f"\nLet's check the actual sympify result:")
++actual_sympify = sympy.sympify(s, evaluate=False)
++print(f"sympify result: {actual_sympify}")
++print(f"Type: {type(actual_sympify)}")
++print(f"Args: {actual_sympify.args}")
++
++if len(actual_sympify.args) >= 2:
++    second_arg = actual_sympify.args[1]
++    print(f"Second arg: {second_arg}")
++    print(f"Second arg type: {type(second_arg)}")
++    if hasattr(second_arg, 'args'):
++        print(f"Second arg args: {second_arg.args}")
++        for i, arg in enumerate(second_arg.args):
++            print(f"  Arg {i}: {arg} (type: {type(arg)})")
++            if hasattr(arg, 'func') and arg.func == sympy.ceiling:
++                print(f"    Ceiling args: {arg.args}")
+\ No newline at end of file
+diff --git a/debug_test10.py b/debug_test10.py
+new file mode 100644
+index 0000000000..69d8fea8d9
+--- /dev/null
++++ b/debug_test10.py
+@@ -0,0 +1,92 @@
++#!/usr/bin/env python3
++
++import sympy
++from sympy import ceiling, Symbol
++
++x = Symbol('x')
++
++print("Debugging test 10:")
++print("=" * 30)
++
++# Test 10: Mixed integer and non-integer
++expr_str = 'ceiling(x + 2 - 1/4)'
++print(f"Expression string: {expr_str}")
++
++expr_false = sympy.sympify(expr_str, evaluate=False)
++expr_true = sympy.sympify(expr_str, evaluate=True)
++
++print(f"\nParsing results:")
++print(f"evaluate=False: {expr_false}")
++print(f"evaluate=True:  {expr_true}")
++
++print(f"\nSimplified:")
++simplified_false = expr_false.simplify()
++simplified_true = expr_true.simplify()
++print(f"evaluate=False simplified: {simplified_false}")
++print(f"evaluate=True simplified:  {simplified_true}")
++
++print(f"\nAre they equal? {simplified_false == simplified_true}")
++
++# Let's see what the intermediate structure looks like
++print(f"\nIntermediate structure:")
++print(f"expr_false type: {type(expr_false)}")
++if hasattr(expr_false, 'args'):
++    print(f"expr_false args: {expr_false.args}")
++    if len(expr_false.args) > 0:
++        ceiling_arg = expr_false.args[0]
++        print(f"ceiling arg: {ceiling_arg}")
++        print(f"ceiling arg type: {type(ceiling_arg)}")
++        if hasattr(ceiling_arg, 'args'):
++            print(f"ceiling arg args: {ceiling_arg.args}")
++
++# Let's manually construct what we expect
++print(f"\nManual construction:")
++manual = ceiling(x + 2 - sympy.Rational(1, 4))
++print(f"ceiling(x + 2 - 1/4): {manual}")
++print(f"Simplified: {manual.simplify()}")
++
++# The issue might be that x + 2 - 1/4 = x + 7/4, so ceiling(x + 7/4) is correct
++# But our parsing with evaluate=False might be creating ceiling(x - 1/4) + 2
++print(f"\nMathematical check:")
++print(f"x + 2 - 1/4 = x + 8/4 - 1/4 = x + 7/4")
++expected = ceiling(x + sympy.Rational(7, 4))
++print(f"Expected: ceiling(x + 7/4) = {expected}")
++print(f"expr_true: {expr_true}")
++print(f"Are they equal? {expected == expr_true}")
++
++# So the issue is that evaluate=False is creating a different structure
++# Let's see what structure it creates
++print(f"\nStructure analysis:")
++if hasattr(expr_false, 'args') and len(expr_false.args) > 0:
++    ceiling_arg_false = expr_false.args[0]
++    terms = sympy.Add.make_args(ceiling_arg_false)
++    print(f"Terms in ceiling argument: {terms}")
++    
++    for i, term in enumerate(terms):
++        print(f"  Term {i}: {term}")
++        print(f"    Type: {type(term)}")
++        print(f"    is_integer: {term.is_integer}")
++        print(f"    has Symbol: {term.has(Symbol)}")
++
++# The question is: should ceiling(x + 2 - 1/4) be the same as ceiling(x - 1/4) + 2?
++# Mathematically: ceiling(x + 2 - 1/4) = ceiling(x + 7/4)
++# But ceiling(x - 1/4) + 2 = ceiling(x - 1/4) + 2
++# These are NOT the same! For example, if x = 0:
++# ceiling(0 + 7/4) = ceiling(1.75) = 2
++# ceiling(0 - 1/4) + 2 = ceiling(-0.25) + 2 = 0 + 2 = 2
++# Actually, they are the same in this case. Let me try x = 0.5:
++# ceiling(0.5 + 7/4) = ceiling(2.25) = 3
++# ceiling(0.5 - 1/4) + 2 = ceiling(0.25) + 2 = 1 + 2 = 3
++# Hmm, they're the same again. Let me try x = -1:
++# ceiling(-1 + 7/4) = ceiling(0.75) = 1
++# ceiling(-1 - 1/4) + 2 = ceiling(-1.25) + 2 = -1 + 2 = 1
++# They're the same again!
++
++print(f"\nMathematical verification:")
++for test_x in [0, 0.5, -1, 1.3, -0.8]:
++    val1 = float(sympy.ceiling(test_x + sympy.Rational(7, 4)))
++    val2 = float(sympy.ceiling(test_x - sympy.Rational(1, 4)) + 2)
++    print(f"x={test_x}: ceiling(x + 7/4) = {val1}, ceiling(x - 1/4) + 2 = {val2}, equal: {val1 == val2}")
++
++# Actually, ceiling(x + n) = ceiling(x) + n for integer n, so they should be equal
++# The issue might be elsewhere
+\ No newline at end of file
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 0000000000..cc2e2e8b3b
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,26 @@
++#!/usr/bin/env python3
++
++import sympy
++
++# Test the issue described in the PR
++print("Testing sympify/simplify with ceiling behavior:")
++print("=" * 50)
++
++# Test case 1: evaluate=False
++expr1 = sympy.sympify('4*ceiling(x/4 - 3/4)', evaluate=False)
++simplified1 = expr1.simplify()
++print(f"sympify('4*ceiling(x/4 - 3/4)', evaluate=False).simplify() = {simplified1}")
++
++# Test case 2: evaluate=True
++expr2 = sympy.sympify('4*ceiling(x/4 - 3/4)', evaluate=True)
++simplified2 = expr2.simplify()
++print(f"sympify('4*ceiling(x/4 - 3/4)', evaluate=True).simplify() = {simplified2}")
++
++print("\nExpected behavior: Both should give the same result")
++print(f"Are they equal? {simplified1 == simplified2}")
++
++# Let's also check the intermediate expressions
++print(f"\nIntermediate expressions:")
++print(f"evaluate=False: {expr1}")
++print(f"evaluate=True: {expr2}")
++print(f"Are intermediate expressions equal? {expr1 == expr2}")
+\ No newline at end of file
+diff --git a/sympy/functions/elementary/integers.py b/sympy/functions/elementary/integers.py
+index fe1e71e3f2..7da3a64485 100644
+--- a/sympy/functions/elementary/integers.py
++++ b/sympy/functions/elementary/integers.py
+@@ -3,7 +3,7 @@
+ 
+ from sympy import Basic, Expr
+ 
+-from sympy.core import Add, S
++from sympy.core import Add, Mul, S
+ from sympy.core.evalf import get_integer_part, PrecisionExhausted
+ from sympy.core.function import Function
+ from sympy.core.logic import fuzzy_or
+diff --git a/test_before_fix.py b/test_before_fix.py
+new file mode 100644
+index 0000000000..c885e238a0
+--- /dev/null
++++ b/test_before_fix.py
+@@ -0,0 +1,56 @@
++#!/usr/bin/env python3
++
++# Let's test what the behavior was before my fix
++# I'll temporarily revert the fix and test
++
++import sympy
++from sympy import ceiling, Symbol
++
++x = Symbol('x')
++
++print("Testing the behavior before the fix:")
++print("=" * 40)
++
++# Let's manually construct the expressions that would result from the old behavior
++# Before the fix: ceiling(x + 2 - 1/4) with evaluate=False would extract the 2
++# and become ceiling(x - 1/4) + 2
++
++# After the fix: ceiling(x + 2 - 1/4) with evaluate=False should not extract the 2
++# and should become ceiling(x + 2 - 1/4) which simplifies to ceiling(x + 7/4)
++
++# Let's test this by manually constructing what the old behavior would produce
++old_behavior = ceiling(x - sympy.Rational(1, 4)) + 2
++new_behavior = ceiling(x + sympy.Rational(7, 4))
++
++print(f"Old behavior (ceiling(x - 1/4) + 2): {old_behavior}")
++print(f"New behavior (ceiling(x + 7/4)): {new_behavior}")
++print(f"Are they equal? {old_behavior == new_behavior}")
++
++# Let's also check if SymPy can simplify one to the other
++print(f"\nSimplification attempts:")
++print(f"old_behavior.simplify(): {old_behavior.simplify()}")
++print(f"new_behavior.simplify(): {new_behavior.simplify()}")
++
++# Let's also try some other approaches to check equality
++print(f"\nOther equality checks:")
++print(f"old_behavior.equals(new_behavior): {old_behavior.equals(new_behavior)}")
++
++# Let's also check the difference
++diff = old_behavior - new_behavior
++print(f"Difference: {diff}")
++print(f"Difference simplified: {diff.simplify()}")
++
++# The issue might be that SymPy doesn't automatically recognize the identity
++# ceiling(x + n) = ceiling(x) + n for integer n
++
++# Let's check if this is a known limitation
++print(f"\nTesting the identity ceiling(x + n) = ceiling(x) + n:")
++for n in [1, 2, -1, 3]:
++    expr1 = ceiling(x + n)
++    expr2 = ceiling(x) + n
++    print(f"n={n}: ceiling(x + {n}) == ceiling(x) + {n}: {expr1 == expr2}")
++    print(f"       ceiling(x + {n}).equals(ceiling(x) + {n}): {expr1.equals(expr2)}")
++
++# So this seems to be a general limitation of SymPy's symbolic equality checking
++# The important thing is that our fix preserves the mathematical correctness
++# and ensures consistent behavior between evaluate=True and evaluate=False
+\ No newline at end of file
+diff --git a/test_fix.py b/test_fix.py
+new file mode 100644
+index 0000000000..ff01c8089b
+--- /dev/null
++++ b/test_fix.py
+@@ -0,0 +1,55 @@
++#!/usr/bin/env python3
++
++import sympy
++from sympy import ceiling, Symbol, Add, Mul, S, Rational
++from sympy.functions.elementary.integers import RoundFunction
++
++x = Symbol('x')
++
++print("Testing the fix:")
++print("=" * 50)
++
++# Test the mathematical difference
++print("Mathematical verification:")
++print("ceiling(1.1 - 0.75) =", ceiling(1.1 - 0.75))  # Should be 1
++print("ceiling(1.1) - 0.75 =", ceiling(1.1) - 0.75)  # Should be 1.25
++print("These are NOT equal!")
++
++print("\nCurrent behavior:")
++# Current problematic case
++arg_problematic = x/4 + (-1)*Rational(3,4)  # This is what we get with evaluate=False
++print(f"ceiling({arg_problematic}) = {ceiling(arg_problematic)}")
++
++# What we want
++arg_correct = x/4 - Rational(3,4)
++print(f"ceiling({arg_correct}) = {ceiling(arg_correct)}")
++
++print("\nLet's trace through RoundFunction.eval for the problematic case:")
++terms = Add.make_args(arg_problematic)
++print(f"terms: {terms}")
++
++ipart = npart = spart = S.Zero
++for t in terms:
++    print(f"  term: {t}")
++    print(f"    is_integer: {t.is_integer}")
++    print(f"    has Symbol: {t.has(Symbol)}")
++    if t.is_integer or (t.is_imaginary and sympy.im(t).is_integer):
++        ipart += t
++        print(f"    -> added to ipart: {ipart}")
++    elif t.has(Symbol):
++        spart += t
++        print(f"    -> added to spart: {spart}")
++    else:
++        npart += t
++        print(f"    -> added to npart: {npart}")
++
++print(f"Final: ipart={ipart}, npart={npart}, spart={spart}")
++
++# The problematic line is: return ipart + cls(spart, evaluate=False)
++# which becomes: -3/4 + ceiling(x/4, evaluate=False)
++print(f"Result would be: {ipart} + ceiling({spart}) = {ipart + ceiling(spart)}")
++
++print("\nThe issue is that -3/4 is being classified as npart, not ipart")
++print("because Rational(-3,4).is_integer is False")
++print(f"Rational(-3,4).is_integer = {Rational(-3,4).is_integer}")
++print(f"But it should still be treated as a constant that shouldn't be extracted")
+\ No newline at end of file
+diff --git a/test_fix_comprehensive.py b/test_fix_comprehensive.py
+new file mode 100644
+index 0000000000..c132ca37de
+--- /dev/null
++++ b/test_fix_comprehensive.py
+@@ -0,0 +1,85 @@
++#!/usr/bin/env python3
++
++import sympy
++from sympy import ceiling, floor, Symbol, Rational, Integer
++
++x = Symbol('x')
++
++print("Comprehensive testing of the fix:")
++print("=" * 40)
++
++# Test 1: Original issue
++print("1. Original issue:")
++expr1_false = sympy.sympify('4*ceiling(x/4 - 3/4)', evaluate=False).simplify()
++expr1_true = sympy.sympify('4*ceiling(x/4 - 3/4)', evaluate=True).simplify()
++print(f"   evaluate=False: {expr1_false}")
++print(f"   evaluate=True:  {expr1_true}")
++print(f"   Equal: {expr1_false == expr1_true}")
++
++# Test 2: With floor function
++print("\n2. Floor function:")
++expr2_false = sympy.sympify('4*floor(x/4 - 3/4)', evaluate=False).simplify()
++expr2_true = sympy.sympify('4*floor(x/4 - 3/4)', evaluate=True).simplify()
++print(f"   evaluate=False: {expr2_false}")
++print(f"   evaluate=True:  {expr2_true}")
++print(f"   Equal: {expr2_false == expr2_true}")
++
++# Test 3: With actual integer constants (should still work)
++print("\n3. With actual integer constants:")
++expr3_false = sympy.sympify('ceiling(x - 2)', evaluate=False).simplify()
++expr3_true = sympy.sympify('ceiling(x - 2)', evaluate=True).simplify()
++print(f"   evaluate=False: {expr3_false}")
++print(f"   evaluate=True:  {expr3_true}")
++print(f"   Equal: {expr3_false == expr3_true}")
++
++# Test 4: Direct construction with integer
++print("\n4. Direct construction with integer:")
++expr4 = ceiling(x - 2)
++print(f"   ceiling(x - 2): {expr4}")
++print(f"   Simplified: {expr4.simplify()}")
++
++# Test 5: Direct construction with rational
++print("\n5. Direct construction with rational:")
++expr5 = ceiling(x - Rational(3, 4))
++print(f"   ceiling(x - 3/4): {expr5}")
++print(f"   Simplified: {expr5.simplify()}")
++
++# Test 6: More complex expression
++print("\n6. More complex expression:")
++expr6_false = sympy.sympify('2*ceiling(x/3 + 1/6) + 1', evaluate=False).simplify()
++expr6_true = sympy.sympify('2*ceiling(x/3 + 1/6) + 1', evaluate=True).simplify()
++print(f"   evaluate=False: {expr6_false}")
++print(f"   evaluate=True:  {expr6_true}")
++print(f"   Equal: {expr6_false == expr6_true}")
++
++# Test 7: Negative rational
++print("\n7. Negative rational:")
++expr7_false = sympy.sympify('ceiling(x - 1/2)', evaluate=False).simplify()
++expr7_true = sympy.sympify('ceiling(x - 1/2)', evaluate=True).simplify()
++print(f"   evaluate=False: {expr7_false}")
++print(f"   evaluate=True:  {expr7_true}")
++print(f"   Equal: {expr7_false == expr7_true}")
++
++# Test 8: Multiple terms
++print("\n8. Multiple terms:")
++expr8_false = sympy.sympify('ceiling(x + y - 1/3)', evaluate=False).simplify()
++expr8_true = sympy.sympify('ceiling(x + y - 1/3)', evaluate=True).simplify()
++print(f"   evaluate=False: {expr8_false}")
++print(f"   evaluate=True:  {expr8_true}")
++print(f"   Equal: {expr8_false == expr8_true}")
++
++# Test 9: Check that legitimate integer extraction still works
++print("\n9. Legitimate integer extraction:")
++y = Symbol('y')
++expr9 = ceiling(x + 3)  # This should still extract the 3
++print(f"   ceiling(x + 3): {expr9}")
++
++# Test 10: Mixed integer and non-integer
++print("\n10. Mixed integer and non-integer:")
++expr10_false = sympy.sympify('ceiling(x + 2 - 1/4)', evaluate=False).simplify()
++expr10_true = sympy.sympify('ceiling(x + 2 - 1/4)', evaluate=True).simplify()
++print(f"   evaluate=False: {expr10_false}")
++print(f"   evaluate=True:  {expr10_true}")
++print(f"   Equal: {expr10_false == expr10_true}")
++
++print("\nAll tests completed!")
+\ No newline at end of file
+diff --git a/trace_eval.py b/trace_eval.py
+new file mode 100644
+index 0000000000..894952c93c
+--- /dev/null
++++ b/trace_eval.py
+@@ -0,0 +1,95 @@
++#!/usr/bin/env python3
++
++import sympy
++from sympy import ceiling, Symbol, Add, Mul, S, Rational, im
++from sympy.core.evalf import get_integer_part, PrecisionExhausted
++from sympy.core.numbers import Integer
++
++x = Symbol('x')
++
++print("Tracing RoundFunction.eval:")
++print("=" * 50)
++
++# This is the problematic argument: x/4 + (-1)*3/4
++arg = x/4 + (-1)*Rational(3,4)
++print(f"arg: {arg}")
++
++# Simulate the RoundFunction.eval logic
++print("\nStep 1: Extract terms")
++terms = Add.make_args(arg)
++print(f"terms: {terms}")
++
++print("\nStep 2: Classify terms")
++ipart = npart = spart = S.Zero
++
++for t in terms:
++    print(f"  term: {t}")
++    print(f"    is_integer: {t.is_integer}")
++    print(f"    is_imaginary: {t.is_imaginary}")
++    print(f"    has Symbol: {t.has(Symbol)}")
++    
++    if t.is_integer or (t.is_imaginary and im(t).is_integer):
++        ipart += t
++        print(f"    -> added to ipart: {ipart}")
++    elif t.has(Symbol):
++        spart += t
++        print(f"    -> added to spart: {spart}")
++    else:
++        npart += t
++        print(f"    -> added to npart: {npart}")
++
++print(f"\nAfter classification:")
++print(f"  ipart: {ipart}")
++print(f"  npart: {npart}")
++print(f"  spart: {spart}")
++
++print(f"\nStep 3: Check if we can return early")
++if not (npart or spart):
++    print("  Would return ipart early")
++else:
++    print("  Continue processing")
++
++print(f"\nStep 4: Try to evaluate npart numerically")
++if npart and (
++    not spart or
++    npart.is_real and (spart.is_imaginary or (S.ImaginaryUnit*spart).is_real) or
++        npart.is_imaginary and spart.is_real):
++    print(f"  npart can be evaluated: {npart}")
++    print(f"  npart.is_real: {npart.is_real}")
++    print(f"  spart: {spart}")
++    print(f"  spart.is_imaginary: {spart.is_imaginary}")
++    try:
++        r, i = get_integer_part(npart, ceiling._dir, {}, return_ints=True)
++        print(f"  get_integer_part returned: r={r}, i={i}")
++        ipart += Integer(r) + Integer(i)*S.ImaginaryUnit
++        npart = S.Zero
++        print(f"  Updated ipart: {ipart}")
++        print(f"  Updated npart: {npart}")
++    except (PrecisionExhausted, NotImplementedError) as e:
++        print(f"  get_integer_part failed: {e}")
++else:
++    print("  npart cannot be evaluated numerically")
++
++print(f"\nStep 5: Combine spart and npart")
++spart += npart
++print(f"  spart: {spart}")
++
++print(f"\nStep 6: Final return logic")
++if not spart:
++    print("  Would return ipart")
++    result = ipart
++elif spart.is_imaginary or (S.ImaginaryUnit*spart).is_real:
++    print("  Would return ipart + ceiling(im(spart))*I")
++    result = ipart + ceiling(im(spart), evaluate=False)*S.ImaginaryUnit
++elif isinstance(spart, (ceiling,)):
++    print("  Would return ipart + spart")
++    result = ipart + spart
++else:
++    print("  Would return ipart + ceiling(spart, evaluate=False)")
++    result = ipart + ceiling(spart, evaluate=False)
++
++print(f"  Final result: {result}")
++
++# Now let's see what actually happens
++print(f"\nActual ceiling.eval result: {ceiling.eval(arg)}")
++print(f"Actual ceiling(arg): {ceiling(arg)}")
+\ No newline at end of file
+diff --git a/trace_exact.py b/trace_exact.py
+new file mode 100644
+index 0000000000..3c4cafd4f3
+--- /dev/null
++++ b/trace_exact.py
+@@ -0,0 +1,69 @@
++#!/usr/bin/env python3
++
++import sympy
++from sympy import ceiling, Symbol, Add, Mul, S, Rational
++
++x = Symbol('x')
++
++print("Tracing the exact problematic case:")
++print("=" * 50)
++
++# Let's reproduce the exact structure from evaluate=False
++print("1. Parse with evaluate=False:")
++expr_false = sympy.sympify('4*ceiling(x/4 - 3/4)', evaluate=False)
++print(f"   Result: {expr_false}")
++print(f"   Type: {type(expr_false)}")
++print(f"   Args: {expr_false.args}")
++
++# Let's look at the second argument (the one with ceiling)
++second_arg = expr_false.args[1]
++print(f"\n2. Second argument: {second_arg}")
++print(f"   Type: {type(second_arg)}")
++print(f"   Args: {second_arg.args}")
++
++# Check if it's an Add
++if isinstance(second_arg, Add):
++    print("\n3. It's an Add, let's examine its terms:")
++    for i, term in enumerate(second_arg.args):
++        print(f"   term[{i}]: {term} (type: {type(term)})")
++        if hasattr(term, 'func') and term.func == ceiling:
++            print(f"     This is a ceiling with args: {term.args}")
++
++# Now let's see what happens when we simplify
++print(f"\n4. Simplification:")
++simplified = expr_false.simplify()
++print(f"   Simplified: {simplified}")
++
++# Let's also manually construct what we think is happening
++print(f"\n5. Manual construction:")
++# From the debug output, we know that evaluate=False gives us:
++# 4*(ceiling(x/4) + (-1)*3*1/4)
++manual = 4 * (ceiling(x/4) + (-1)*3*Rational(1,4))
++print(f"   Manual: {manual}")
++print(f"   Manual simplified: {manual.simplify()}")
++print(f"   Are they equal? {expr_false == manual}")
++
++# Let's see if we can construct the exact same structure
++print(f"\n6. Exact structure construction:")
++# The structure should be: 4 * Add(ceiling(x/4), Mul(-1, 3, 1/4))
++ceiling_term = ceiling(x/4)
++mul_term = (-1) * 3 * Rational(1,4)
++add_term = Add(ceiling_term, mul_term, evaluate=False)
++exact = Mul(4, add_term, evaluate=False)
++print(f"   Exact: {exact}")
++print(f"   Exact simplified: {exact.simplify()}")
++print(f"   Are they equal to expr_false? {expr_false == exact}")
++
++# Let's also check the structure more carefully
++print(f"\n7. Structure analysis:")
++print(f"   expr_false structure: {expr_false}")
++if hasattr(expr_false, 'args') and len(expr_false.args) >= 2:
++    second = expr_false.args[1]
++    print(f"   Second arg structure: {second}")
++    if hasattr(second, 'args'):
++        for i, arg in enumerate(second.args):
++            print(f"     arg[{i}]: {arg}")
++            if hasattr(arg, 'func'):
++                print(f"       func: {arg.func}")
++                if hasattr(arg, 'args'):
++                    print(f"       args: {arg.args}")
+\ No newline at end of file

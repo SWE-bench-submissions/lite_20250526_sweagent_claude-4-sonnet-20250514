@@ -1,0 +1,319 @@
+diff --git a/django/utils/autoreload.py b/django/utils/autoreload.py
+index 25c3b44250..18bfe752f9 100644
+--- a/django/utils/autoreload.py
++++ b/django/utils/autoreload.py
+@@ -143,6 +143,10 @@ def iter_modules_and_files(modules, extra_files):
+             # The module could have been removed, don't fail loudly if this
+             # is the case.
+             continue
++        except ValueError:
++            # path.resolve() can raise ValueError if the path contains null bytes
++            # or other invalid characters. Skip such paths.
++            continue
+         results.add(resolved_path)
+     return frozenset(results)
+ 
+@@ -189,6 +193,10 @@ def sys_path_directories():
+             resolved_path = path.resolve(strict=True).absolute()
+         except FileNotFoundError:
+             continue
++        except ValueError:
++            # path.resolve() can raise ValueError if the path contains null bytes
++            # or other invalid characters. Skip such paths.
++            continue
+         # If the path is a file (like a zip file), watch the parent directory.
+         if resolved_path.is_file():
+             yield resolved_path.parent
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 0000000000..130ef3d1fd
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,105 @@
++#!/usr/bin/env python3
++
++"""
++Script to reproduce the "ValueError: embedded null byte" issue.
++This simulates the problem that can occur when pathlib encounters
++paths with null bytes during the resolve() operation.
++"""
++
++import os
++import sys
++import tempfile
++from pathlib import Path
++
++def test_null_byte_in_path():
++    """Test what happens when we have a path with null bytes."""
++    
++    # Create a temporary directory
++    with tempfile.TemporaryDirectory() as temp_dir:
++        print(f"Testing in temporary directory: {temp_dir}")
++        
++        # Try to create a path with a null byte (this might not work on all systems)
++        try:
++            # This simulates what might happen with corrupted filesystem data
++            bad_path_str = temp_dir + "/test\x00file"
++            print(f"Attempting to create Path with null byte: {repr(bad_path_str)}")
++            
++            path = Path(bad_path_str)
++            print(f"Path object created: {path}")
++            
++            # This is where the error would occur in Django's autoreload
++            try:
++                resolved = path.resolve()
++                print(f"Resolved path: {resolved}")
++            except ValueError as e:
++                print(f"ValueError during resolve(): {e}")
++                return True
++            except Exception as e:
++                print(f"Other exception during resolve(): {e}")
++                return False
++                
++        except Exception as e:
++            print(f"Exception creating path: {e}")
++            
++    return False
++
++def test_django_autoreload_scenario():
++    """Test the specific scenario from Django's autoreload module."""
++    
++    # Import the function that's causing issues
++    sys.path.insert(0, '/testbed')
++    from django.utils.autoreload import iter_modules_and_files
++    
++    print("Testing Django autoreload scenario...")
++    
++    # Create a mock module with a problematic path
++    class MockModule:
++        def __init__(self, name, file_path):
++            self.__name__ = name
++            self.__file__ = file_path
++            self.__spec__ = None
++    
++    # Test with a path that might contain null bytes
++    try:
++        # This simulates a module path that might have issues
++        problematic_path = "/some/path\x00/with/null"
++        mock_module = MockModule("test_module", problematic_path)
++        
++        # This would normally be called from iter_all_python_module_files
++        modules = (mock_module,)
++        extra_files = frozenset()
++        
++        try:
++            result = iter_modules_and_files(modules, extra_files)
++            print(f"iter_modules_and_files succeeded: {result}")
++        except ValueError as e:
++            if "embedded null byte" in str(e):
++                print(f"Reproduced the issue! ValueError: {e}")
++                return True
++            else:
++                print(f"Different ValueError: {e}")
++        except Exception as e:
++            print(f"Other exception: {e}")
++            
++    except Exception as e:
++        print(f"Exception in test setup: {e}")
++    
++    return False
++
++if __name__ == "__main__":
++    print("Attempting to reproduce the 'embedded null byte' issue...")
++    
++    # Test 1: Direct null byte in path
++    print("\n=== Test 1: Direct null byte in path ===")
++    reproduced1 = test_null_byte_in_path()
++    
++    # Test 2: Django autoreload scenario
++    print("\n=== Test 2: Django autoreload scenario ===")
++    reproduced2 = test_django_autoreload_scenario()
++    
++    if reproduced1 or reproduced2:
++        print("\n✓ Successfully reproduced the issue!")
++        sys.exit(1)
++    else:
++        print("\n✗ Could not reproduce the issue in this environment.")
++        sys.exit(0)
+\ No newline at end of file
+diff --git a/test_fix.py b/test_fix.py
+new file mode 100644
+index 0000000000..2b85900fe4
+--- /dev/null
++++ b/test_fix.py
+@@ -0,0 +1,174 @@
++#!/usr/bin/env python3
++
++"""
++Test script to verify that the fix for the "ValueError: embedded null byte" issue works.
++"""
++
++import os
++import sys
++import tempfile
++from pathlib import Path
++from types import ModuleType
++
++# Add testbed to path
++sys.path.insert(0, '/testbed')
++
++def test_iter_modules_and_files_with_null_bytes():
++    """Test iter_modules_and_files with paths containing null bytes."""
++    
++    from django.utils.autoreload import iter_modules_and_files
++    
++    print("Testing iter_modules_and_files with null bytes...")
++    
++    # Create a mock module with a problematic path
++    class MockModule:
++        def __init__(self, name, file_path):
++            self.__name__ = name
++            self.__file__ = file_path
++            self.__spec__ = None
++    
++    # Test with various problematic paths
++    test_cases = [
++        "/normal/path/file.py",  # Normal case
++        "/path/with\x00null/file.py",  # Null byte in middle
++        "/path\x00/file.py",  # Null byte in directory
++        "file\x00.py",  # Null byte in filename
++        "",  # Empty string
++        None,  # None value
++    ]
++    
++    for i, problematic_path in enumerate(test_cases):
++        print(f"  Test case {i+1}: {repr(problematic_path)}")
++        
++        try:
++            if problematic_path is None:
++                # Test with a module that has no __file__ attribute
++                mock_module = MockModule("test_module", None)
++                delattr(mock_module, '__file__')
++            else:
++                mock_module = MockModule("test_module", problematic_path)
++            
++            modules = (mock_module,)
++            extra_files = frozenset()
++            
++            result = iter_modules_and_files(modules, extra_files)
++            print(f"    ✓ Success: {len(result)} files found")
++            
++        except Exception as e:
++            print(f"    ✗ Failed with exception: {e}")
++            return False
++    
++    return True
++
++def test_sys_path_directories_with_null_bytes():
++    """Test sys_path_directories with paths containing null bytes."""
++    
++    from django.utils.autoreload import sys_path_directories
++    
++    print("Testing sys_path_directories with null bytes...")
++    
++    # Save original sys.path
++    original_sys_path = sys.path[:]
++    
++    try:
++        # Add some problematic paths to sys.path
++        problematic_paths = [
++            "/normal/path",
++            "/path/with\x00null",
++            "/another\x00path",
++            "",  # Empty string
++        ]
++        
++        sys.path.extend(problematic_paths)
++        
++        # This should not raise an exception
++        directories = list(sys_path_directories())
++        print(f"    ✓ Success: {len(directories)} directories found")
++        
++        # Verify that normal paths are still included
++        normal_paths_found = any("/normal/path" in str(d) for d in directories if d)
++        if not normal_paths_found:
++            print("    Note: Normal paths might not exist, which is expected")
++        
++        return True
++        
++    except Exception as e:
++        print(f"    ✗ Failed with exception: {e}")
++        return False
++    finally:
++        # Restore original sys.path
++        sys.path[:] = original_sys_path
++
++def test_with_real_modules():
++    """Test with real modules to ensure normal functionality still works."""
++    
++    from django.utils.autoreload import iter_modules_and_files, iter_all_python_module_files
++    
++    print("Testing with real modules...")
++    
++    try:
++        # Test iter_all_python_module_files (this is what's called in the stack trace)
++        files = list(iter_all_python_module_files())
++        print(f"    ✓ iter_all_python_module_files: {len(files)} files found")
++        
++        # Verify we get some reasonable results
++        if len(files) > 0:
++            print(f"    Sample files: {list(files)[:3]}")
++        
++        return True
++        
++    except Exception as e:
++        print(f"    ✗ Failed with exception: {e}")
++        return False
++
++def test_edge_cases():
++    """Test various edge cases."""
++    
++    from django.utils.autoreload import iter_modules_and_files
++    
++    print("Testing edge cases...")
++    
++    # Test with empty modules list
++    try:
++        result = iter_modules_and_files((), frozenset())
++        print(f"    ✓ Empty modules: {len(result)} files found")
++    except Exception as e:
++        print(f"    ✗ Empty modules failed: {e}")
++        return False
++    
++    # Test with extra_files containing null bytes
++    try:
++        extra_files = frozenset(["/normal/file.py", "/file\x00with/null.py"])
++        result = iter_modules_and_files((), extra_files)
++        print(f"    ✓ Extra files with null bytes: {len(result)} files found")
++    except Exception as e:
++        print(f"    ✗ Extra files with null bytes failed: {e}")
++        return False
++    
++    return True
++
++if __name__ == "__main__":
++    print("Testing the fix for 'embedded null byte' issue...\n")
++    
++    all_tests_passed = True
++    
++    # Run all tests
++    tests = [
++        test_iter_modules_and_files_with_null_bytes,
++        test_sys_path_directories_with_null_bytes,
++        test_with_real_modules,
++        test_edge_cases,
++    ]
++    
++    for test_func in tests:
++        print(f"\n=== {test_func.__name__} ===")
++        if not test_func():
++            all_tests_passed = False
++    
++    print(f"\n{'='*50}")
++    if all_tests_passed:
++        print("✓ All tests passed! The fix appears to be working correctly.")
++        sys.exit(0)
++    else:
++        print("✗ Some tests failed. The fix may need more work.")
++        sys.exit(1)
+\ No newline at end of file

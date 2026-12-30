@@ -1,0 +1,677 @@
+diff --git a/_2 b/_2
+new file mode 100644
+index 0000000000..e69de29bb2
+diff --git a/django/utils/functional.py b/django/utils/functional.py
+index 9e1be0fe0f..7915a856ff 100644
+--- a/django/utils/functional.py
++++ b/django/utils/functional.py
+@@ -373,6 +373,17 @@ class LazyObject:
+     __len__ = new_method_proxy(len)
+     __contains__ = new_method_proxy(operator.contains)
+ 
++    # Arithmetic methods support
++    def __add__(self, other):
++        if self._wrapped is empty:
++            self._setup()
++        return self._wrapped + other
++
++    def __radd__(self, other):
++        if self._wrapped is empty:
++            self._setup()
++        return other + self._wrapped
++
+ 
+ def unpickle_lazyobject(wrapped):
+     """
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 0000000000..3d16e62d96
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,48 @@
++#!/usr/bin/env python3
++
++"""
++Script to reproduce the __radd__ issue with SimpleLazyObject
++"""
++
++from django.utils.functional import SimpleLazyObject
++
++def test_radd_issue():
++    """Test that demonstrates the missing __radd__ method"""
++    
++    # Create a SimpleLazyObject wrapping a string
++    lazy_str = SimpleLazyObject(lambda: "world")
++    
++    # This should work (regular addition)
++    print("Testing regular addition:")
++    try:
++        result1 = lazy_str + "!"
++        print(f"lazy_str + '!' = '{result1}' ✓")
++    except Exception as e:
++        print(f"lazy_str + '!' failed: {e} ✗")
++    
++    # This should fail because __radd__ is missing
++    print("\nTesting reverse addition:")
++    try:
++        result2 = "hello " + lazy_str
++        print(f"'hello ' + lazy_str = '{result2}' ✓")
++    except Exception as e:
++        print(f"'hello ' + lazy_str failed: {e} ✗")
++    
++    # Test with numbers too
++    print("\nTesting with numbers:")
++    lazy_num = SimpleLazyObject(lambda: 5)
++    
++    try:
++        result3 = lazy_num + 3
++        print(f"lazy_num + 3 = {result3} ✓")
++    except Exception as e:
++        print(f"lazy_num + 3 failed: {e} ✗")
++    
++    try:
++        result4 = 3 + lazy_num
++        print(f"3 + lazy_num = {result4} ✓")
++    except Exception as e:
++        print(f"3 + lazy_num failed: {e} ✗")
++
++if __name__ == "__main__":
++    test_radd_issue()
+\ No newline at end of file
+diff --git a/test_add_operations.py b/test_add_operations.py
+new file mode 100644
+index 0000000000..59d2327bcb
+--- /dev/null
++++ b/test_add_operations.py
+@@ -0,0 +1,53 @@
++#!/usr/bin/env python3
++
++"""
++Test to see if LazyObject should support __add__ operations
++"""
++
++from django.utils.functional import LazyObject, SimpleLazyObject, empty
++
++class TestLazyObject(LazyObject):
++    def __init__(self, wrapped_object):
++        super().__init__()
++        self._wrapped_object = wrapped_object
++    
++    def _setup(self):
++        self._wrapped = self._wrapped_object
++
++def test_lazy_object_add():
++    """Test if LazyObject supports addition operations"""
++    
++    # Test with string
++    lazy_str = TestLazyObject("world")
++    
++    print("Testing LazyObject with string:")
++    try:
++        result1 = lazy_str + "!"
++        print(f"lazy_str + '!' = '{result1}' ✓")
++    except Exception as e:
++        print(f"lazy_str + '!' failed: {e} ✗")
++    
++    try:
++        result2 = "hello " + lazy_str
++        print(f"'hello ' + lazy_str = '{result2}' ✓")
++    except Exception as e:
++        print(f"'hello ' + lazy_str failed: {e} ✗")
++    
++    # Test with number
++    lazy_num = TestLazyObject(5)
++    
++    print("\nTesting LazyObject with number:")
++    try:
++        result3 = lazy_num + 3
++        print(f"lazy_num + 3 = {result3} ✓")
++    except Exception as e:
++        print(f"lazy_num + 3 failed: {e} ✗")
++    
++    try:
++        result4 = 3 + lazy_num
++        print(f"3 + lazy_num = {result4} ✓")
++    except Exception as e:
++        print(f"3 + lazy_num failed: {e} ✗")
++
++if __name__ == "__main__":
++    test_lazy_object_add()
+\ No newline at end of file
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 0000000000..d48dc44e60
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,146 @@
++#!/usr/bin/env python3
++
++"""
++Test edge cases for SimpleLazyObject __add__ and __radd__ implementation
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++        ],
++        SECRET_KEY='test-secret-key',
++    )
++
++django.setup()
++
++from django.utils.functional import SimpleLazyObject
++
++def test_multiple_evaluations():
++    """Test that multiple arithmetic operations don't re-evaluate"""
++    call_count = [0]
++    
++    def make_value():
++        call_count[0] += 1
++        return 10
++    
++    lazy_num = SimpleLazyObject(make_value)
++    
++    # Multiple operations should only evaluate once
++    result1 = lazy_num + 1  # Should trigger evaluation
++    result2 = 2 + lazy_num  # Should not trigger evaluation
++    result3 = lazy_num + 3  # Should not trigger evaluation
++    
++    assert call_count[0] == 1, f"Expected 1 call, got {call_count[0]}"
++    assert result1 == 11, f"Expected 11, got {result1}"
++    assert result2 == 12, f"Expected 12, got {result2}"
++    assert result3 == 13, f"Expected 13, got {result3}"
++    
++    print("✓ Multiple evaluations work correctly")
++
++def test_exception_in_setup():
++    """Test behavior when _setup() raises an exception"""
++    def failing_setup():
++        raise ValueError("Setup failed")
++    
++    lazy_obj = SimpleLazyObject(failing_setup)
++    
++    # Both __add__ and __radd__ should propagate the exception
++    try:
++        result = lazy_obj + 1
++        assert False, "Expected ValueError"
++    except ValueError as e:
++        assert str(e) == "Setup failed"
++        print("✓ Exception in __add__ propagated correctly")
++    
++    try:
++        result = 1 + lazy_obj
++        assert False, "Expected ValueError"
++    except ValueError as e:
++        assert str(e) == "Setup failed"
++        print("✓ Exception in __radd__ propagated correctly")
++
++def test_none_values():
++    """Test behavior with None values"""
++    lazy_none = SimpleLazyObject(lambda: None)
++    
++    # These should raise TypeError as expected
++    try:
++        result = lazy_none + 1
++        assert False, "Expected TypeError"
++    except TypeError:
++        print("✓ __add__ with None raises TypeError correctly")
++    
++    try:
++        result = 1 + lazy_none
++        assert False, "Expected TypeError"
++    except TypeError:
++        print("✓ __radd__ with None raises TypeError correctly")
++
++def test_complex_objects():
++    """Test with more complex objects"""
++    import datetime
++    
++    # Test with datetime objects
++    base_date = datetime.date(2023, 1, 1)
++    lazy_delta = SimpleLazyObject(lambda: datetime.timedelta(days=5))
++    
++    result1 = base_date + lazy_delta
++    result2 = lazy_delta + base_date  # This should also work
++    
++    assert result1 == datetime.date(2023, 1, 6), f"Expected 2023-01-06, got {result1}"
++    assert result2 == datetime.date(2023, 1, 6), f"Expected 2023-01-06, got {result2}"
++    print("✓ Complex object addition works")
++    
++    # Test with an operation that actually fails
++    lazy_str = SimpleLazyObject(lambda: "hello")
++    try:
++        result3 = lazy_str + base_date
++        assert False, "Expected TypeError"
++    except TypeError:
++        print("✓ Complex object type error handled correctly")
++
++def test_chained_operations():
++    """Test chained arithmetic operations"""
++    lazy_num1 = SimpleLazyObject(lambda: 5)
++    lazy_num2 = SimpleLazyObject(lambda: 3)
++    
++    # Test chaining with regular numbers
++    result1 = lazy_num1 + 2 + 1  # (5 + 2) + 1 = 8
++    result2 = 1 + lazy_num1 + 2  # (1 + 5) + 2 = 8
++    
++    assert result1 == 8, f"Expected 8, got {result1}"
++    assert result2 == 8, f"Expected 8, got {result2}"
++    
++    # Test chaining with other lazy objects
++    # Note: lazy_num1 + lazy_num2 would require lazy_num1 to be evaluated first,
++    # then its result (5) would be added to lazy_num2, which would evaluate lazy_num2
++    result3 = lazy_num1 + lazy_num2  # 5 + 3 = 8
++    assert result3 == 8, f"Expected 8, got {result3}"
++    
++    print("✓ Chained operations work correctly")
++
++if __name__ == "__main__":
++    print("Testing SimpleLazyObject edge cases...")
++    
++    test_multiple_evaluations()
++    test_exception_in_setup()
++    test_none_values()
++    test_complex_objects()
++    test_chained_operations()
++    
++    print("\nAll edge case tests passed! ✓")
+\ No newline at end of file
+diff --git a/test_pr_example.py b/test_pr_example.py
+new file mode 100644
+index 0000000000..1b4ada51a1
+--- /dev/null
++++ b/test_pr_example.py
+@@ -0,0 +1,86 @@
++#!/usr/bin/env python3
++
++"""
++Test the exact scenario described in the PR
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++        ],
++        SECRET_KEY='test-secret-key',
++    )
++
++django.setup()
++
++from django.utils.functional import SimpleLazyObject, empty
++
++def test_pr_minimal_implementation():
++    """
++    Test that our implementation matches the minimal implementation suggested in the PR:
++    
++    def __radd__(self, other):
++        if self._wrapped is empty:
++            self._setup()
++        return other + self._wrapped
++    """
++    print("Testing that our implementation matches the PR suggestion...")
++    
++    # Create a SimpleLazyObject
++    lazy_obj = SimpleLazyObject(lambda: "test")
++    
++    # Verify that initially the object is not evaluated
++    assert lazy_obj._wrapped is empty, "Object should not be evaluated initially"
++    
++    # Perform reverse addition
++    result = "prefix " + lazy_obj
++    
++    # Verify that the object is now evaluated
++    assert lazy_obj._wrapped is not empty, "Object should be evaluated after __radd__"
++    assert lazy_obj._wrapped == "test", "Object should contain the expected value"
++    assert result == "prefix test", f"Expected 'prefix test', got '{result}'"
++    
++    print("✓ Our implementation matches the PR suggestion")
++
++def test_pr_use_case():
++    """
++    Test a realistic use case that would have been broken before the fix
++    """
++    print("Testing realistic use case...")
++    
++    # Simulate a lazy-loaded configuration value
++    config_value = SimpleLazyObject(lambda: "production")
++    
++    # This would have failed before the fix
++    log_message = "Environment: " + config_value
++    assert log_message == "Environment: production", f"Expected 'Environment: production', got '{log_message}'"
++    
++    # Simulate a lazy-loaded number
++    lazy_port = SimpleLazyObject(lambda: 8000)
++    
++    # This would have failed before the fix
++    full_port = 80 + lazy_port
++    assert full_port == 8080, f"Expected 8080, got {full_port}"
++    
++    print("✓ Realistic use cases work correctly")
++
++if __name__ == "__main__":
++    print("Testing the exact PR scenario...")
++    test_pr_minimal_implementation()
++    test_pr_use_case()
++    print("✓ PR scenario works perfectly!")
+\ No newline at end of file
+diff --git a/test_pr_fix.py b/test_pr_fix.py
+new file mode 100644
+index 0000000000..d3d0791688
+--- /dev/null
++++ b/test_pr_fix.py
+@@ -0,0 +1,131 @@
++#!/usr/bin/env python3
++
++"""
++Test that demonstrates the fix for the PR issue:
++SimpleLazyObject doesn't implement __radd__
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++        ],
++        SECRET_KEY='test-secret-key',
++    )
++
++django.setup()
++
++from django.utils.functional import SimpleLazyObject
++
++def test_original_pr_issue():
++    """
++    Test the original issue described in the PR:
++    SimpleLazyObject doesn't implement __radd__
++    """
++    print("Testing the original PR issue...")
++    
++    # Create a SimpleLazyObject wrapping a string
++    lazy_str = SimpleLazyObject(lambda: "world")
++    
++    # This was the main issue: reverse addition should work
++    result = "hello " + lazy_str
++    assert result == "hello world", f"Expected 'hello world', got '{result}'"
++    print("✓ Reverse addition with strings works")
++    
++    # Test with numbers as mentioned in the PR
++    lazy_num = SimpleLazyObject(lambda: 5)
++    result = 3 + lazy_num
++    assert result == 8, f"Expected 8, got {result}"
++    print("✓ Reverse addition with numbers works")
++    
++    # Test that the implementation follows the pattern described in the PR
++    # The PR mentioned: "return other + self._wrapped"
++    # Let's verify this behavior by checking that the lazy object is properly evaluated
++    call_count = [0]
++    def make_value():
++        call_count[0] += 1
++        return 10
++    
++    lazy_obj = SimpleLazyObject(make_value)
++    
++    # Before the operation, the object should not be evaluated
++    assert call_count[0] == 0, "Object should not be evaluated yet"
++    
++    # Perform reverse addition
++    result = 5 + lazy_obj
++    
++    # After the operation, the object should be evaluated exactly once
++    assert call_count[0] == 1, "Object should be evaluated exactly once"
++    assert result == 15, f"Expected 15, got {result}"
++    print("✓ Lazy evaluation works correctly in __radd__")
++    
++    print("✓ Original PR issue is fixed!")
++
++def test_bonus_add_implementation():
++    """
++    Test that we also implemented __add__ for completeness
++    """
++    print("\nTesting bonus __add__ implementation...")
++    
++    lazy_str = SimpleLazyObject(lambda: "hello")
++    result = lazy_str + " world"
++    assert result == "hello world", f"Expected 'hello world', got '{result}'"
++    print("✓ Regular addition with strings works")
++    
++    lazy_num = SimpleLazyObject(lambda: 3)
++    result = lazy_num + 5
++    assert result == 8, f"Expected 8, got {result}"
++    print("✓ Regular addition with numbers works")
++    
++    print("✓ Bonus __add__ implementation works!")
++
++def test_consistency_with_lazy_function():
++    """
++    Test that our implementation is consistent with the lazy function's proxy class
++    """
++    print("\nTesting consistency with lazy function...")
++    
++    from django.utils.functional import lazy
++    
++    # Create a lazy function that returns a string
++    lazy_func = lazy(lambda: "world", str)
++    lazy_result = lazy_func()
++    
++    # Create a SimpleLazyObject that returns the same string
++    simple_lazy = SimpleLazyObject(lambda: "world")
++    
++    # Both should support reverse addition
++    result1 = "hello " + lazy_result
++    result2 = "hello " + simple_lazy
++    
++    assert result1 == "hello world", f"Expected 'hello world', got '{result1}'"
++    assert result2 == "hello world", f"Expected 'hello world', got '{result2}'"
++    
++    print("✓ SimpleLazyObject behavior is consistent with lazy function")
++
++if __name__ == "__main__":
++    print("=" * 60)
++    print("Testing fix for PR: SimpleLazyObject doesn't implement __radd__")
++    print("=" * 60)
++    
++    test_original_pr_issue()
++    test_bonus_add_implementation()
++    test_consistency_with_lazy_function()
++    
++    print("\n" + "=" * 60)
++    print("All tests passed! The PR issue has been successfully fixed.")
++    print("=" * 60)
+\ No newline at end of file
+diff --git a/test_radd_fix.py b/test_radd_fix.py
+new file mode 100644
+index 0000000000..23703d5330
+--- /dev/null
++++ b/test_radd_fix.py
+@@ -0,0 +1,146 @@
++#!/usr/bin/env python3
++
++"""
++Test to verify that __radd__ is working correctly for SimpleLazyObject
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++        ],
++        SECRET_KEY='test-secret-key',
++    )
++
++django.setup()
++
++from django.utils.functional import SimpleLazyObject
++
++def test_add_and_radd_with_strings():
++    """Test __add__ and __radd__ with strings"""
++    lazy_str = SimpleLazyObject(lambda: "world")
++    
++    # Test regular addition
++    result1 = lazy_str + "!"
++    assert result1 == "world!", f"Expected 'world!', got '{result1}'"
++    print("✓ String regular addition works")
++    
++    # Test reverse addition
++    result2 = "hello " + lazy_str
++    assert result2 == "hello world", f"Expected 'hello world', got '{result2}'"
++    print("✓ String reverse addition works")
++
++def test_add_and_radd_with_numbers():
++    """Test __add__ and __radd__ with numbers"""
++    lazy_num = SimpleLazyObject(lambda: 5)
++    
++    # Test regular addition
++    result1 = lazy_num + 3
++    assert result1 == 8, f"Expected 8, got {result1}"
++    print("✓ Number regular addition works")
++    
++    # Test reverse addition
++    result2 = 3 + lazy_num
++    assert result2 == 8, f"Expected 8, got {result2}"
++    print("✓ Number reverse addition works")
++
++def test_radd_with_lists():
++    """Test __radd__ with lists"""
++    lazy_list = SimpleLazyObject(lambda: [2, 3])
++    
++    # Test reverse addition
++    result = [1] + lazy_list
++    assert result == [1, 2, 3], f"Expected [1, 2, 3], got {result}"
++    print("✓ List reverse addition works")
++
++def test_radd_lazy_evaluation():
++    """Test that __radd__ properly triggers lazy evaluation"""
++    call_count = [0]
++    
++    def make_value():
++        call_count[0] += 1
++        return 10
++    
++    lazy_num = SimpleLazyObject(make_value)
++    
++    # Before using __radd__, the function shouldn't be called
++    assert call_count[0] == 0, f"Expected 0 calls, got {call_count[0]}"
++    
++    # Use __radd__
++    result = 5 + lazy_num
++    
++    # Now the function should have been called exactly once
++    assert call_count[0] == 1, f"Expected 1 call, got {call_count[0]}"
++    assert result == 15, f"Expected 15, got {result}"
++    
++    # Using __radd__ again should not call the function again (already evaluated)
++    result2 = 7 + lazy_num
++    assert call_count[0] == 1, f"Expected 1 call, got {call_count[0]}"
++    assert result2 == 17, f"Expected 17, got {result2}"
++    
++    print("✓ Lazy evaluation works correctly")
++
++def test_radd_with_different_types():
++    """Test __radd__ with different types"""
++    
++    # Test with tuples
++    lazy_tuple = SimpleLazyObject(lambda: (2, 3))
++    result = (1,) + lazy_tuple
++    assert result == (1, 2, 3), f"Expected (1, 2, 3), got {result}"
++    print("✓ Tuple reverse addition works")
++    
++    # Test with custom objects that support addition
++    class CustomAddable:
++        def __init__(self, value):
++            self.value = value
++        
++        def __add__(self, other):
++            return CustomAddable(self.value + other.value)
++        
++        def __radd__(self, other):
++            return CustomAddable(other.value + self.value)
++        
++        def __eq__(self, other):
++            return self.value == other.value
++    
++    lazy_custom = SimpleLazyObject(lambda: CustomAddable(5))
++    result = CustomAddable(3) + lazy_custom
++    assert result == CustomAddable(8), f"Expected CustomAddable(8), got {result}"
++    print("✓ Custom object reverse addition works")
++
++def test_radd_error_handling():
++    """Test that __radd__ properly handles errors"""
++    lazy_str = SimpleLazyObject(lambda: "world")
++    
++    # This should raise a TypeError because int and str can't be added
++    try:
++        result = 5 + lazy_str
++        assert False, "Expected TypeError but operation succeeded"
++    except TypeError:
++        print("✓ Error handling works correctly")
++
++if __name__ == "__main__":
++    print("Testing SimpleLazyObject __add__ and __radd__ implementation...")
++    
++    test_add_and_radd_with_strings()
++    test_add_and_radd_with_numbers()
++    test_radd_with_lists()
++    test_radd_lazy_evaluation()
++    test_radd_with_different_types()
++    test_radd_error_handling()
++    
++    print("\nAll tests passed! ✓")
+\ No newline at end of file

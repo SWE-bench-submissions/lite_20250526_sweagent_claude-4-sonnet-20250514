@@ -1,0 +1,37 @@
+diff --git a/lib/matplotlib/style/core.py b/lib/matplotlib/style/core.py
+index fb0a5426e6..b9e348d6a2 100644
+--- a/lib/matplotlib/style/core.py
++++ b/lib/matplotlib/style/core.py
+@@ -255,6 +255,32 @@ def reload_library():
+     """Reload the style library."""
+     global library
+     library = update_user_library(_base_library)
++    
++    # Add deprecated seaborn style aliases for backward compatibility
++    deprecated_seaborn_styles = [
++        "seaborn",
++        "seaborn-bright",
++        "seaborn-colorblind",
++        "seaborn-dark",
++        "seaborn-darkgrid",
++        "seaborn-dark-palette",
++        "seaborn-deep",
++        "seaborn-muted",
++        "seaborn-notebook",
++        "seaborn-paper",
++        "seaborn-pastel",
++        "seaborn-poster",
++        "seaborn-talk",
++        "seaborn-ticks",
++        "seaborn-white",
++        "seaborn-whitegrid",
++    ]
++    
++    for deprecated_style in deprecated_seaborn_styles:
++        new_style = deprecated_style.replace("seaborn", "seaborn-v0_8")
++        if new_style in library:
++            library[deprecated_style] = library[new_style]
++    
+     available[:] = sorted(library.keys())
+ 
+ 

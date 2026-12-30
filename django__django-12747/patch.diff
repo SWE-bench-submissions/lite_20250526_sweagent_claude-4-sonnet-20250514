@@ -1,0 +1,16 @@
+diff --git a/django/db/models/deletion.py b/django/db/models/deletion.py
+index 16dff6a1cd..ad6e574459 100644
+--- a/django/db/models/deletion.py
++++ b/django/db/models/deletion.py
+@@ -243,6 +243,11 @@ class Collector:
+         new_objs = self.add(objs, source, nullable,
+                             reverse_dependency=reverse_dependency)
+         if not new_objs:
++            # Even if there are no objects to delete, we need to record the model
++            # to ensure consistent behavior in the delete result
++            if hasattr(objs, 'model'):
++                # Ensure the model is in self.data even if empty
++                self.data[objs.model]
+             return
+ 
+         model = new_objs[0].__class__

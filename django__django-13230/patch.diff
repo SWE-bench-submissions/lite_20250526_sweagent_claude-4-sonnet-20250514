@@ -1,0 +1,180 @@
+diff --git a/django/contrib/syndication/views.py b/django/contrib/syndication/views.py
+index 68ffb0bfe0..a7881ab60e 100644
+--- a/django/contrib/syndication/views.py
++++ b/django/contrib/syndication/views.py
+@@ -199,6 +199,16 @@ class Feed:
+             if updateddate and is_naive(updateddate):
+                 updateddate = make_aware(updateddate, tz)
+ 
++            # Get extra kwargs and handle comments precedence
++            extra_kwargs = self.item_extra_kwargs(item)
++            
++            # If item_comments is defined, it takes precedence over comments in extra_kwargs
++            comments = self._get_dynamic_attr('item_comments', item)
++            if comments is not None:
++                extra_kwargs.pop('comments', None)  # Remove comments from extra_kwargs if present
++            else:
++                comments = extra_kwargs.pop('comments', None)  # Use comments from extra_kwargs if available
++            
+             feed.add_item(
+                 title=title,
+                 link=link,
+@@ -214,6 +224,7 @@ class Feed:
+                 author_link=author_link,
+                 categories=self._get_dynamic_attr('item_categories', item),
+                 item_copyright=self._get_dynamic_attr('item_copyright', item),
+-                **self.item_extra_kwargs(item)
++                comments=comments,
++                **extra_kwargs
+             )
+         return feed
+diff --git a/tests/syndication_tests/feeds.py b/tests/syndication_tests/feeds.py
+index 4e9b1170b1..466137449e 100644
+--- a/tests/syndication_tests/feeds.py
++++ b/tests/syndication_tests/feeds.py
+@@ -213,3 +213,39 @@ class TestMultipleEnclosureAtomFeed(TestAtomFeed):
+             feedgenerator.Enclosure('http://example.com/hello.png', '0', 'image/png'),
+             feedgenerator.Enclosure('http://example.com/goodbye.png', '0', 'image/png'),
+         ]
++
++
++class TestRss2FeedWithComments(TestRss2Feed):
++    """
++    A feed to test that RSS feeds work with item_comments.
++    """
++    def item_comments(self, item):
++        return f'http://example.com/blog/{item.pk}/comments/'
++
++
++class TestAtomFeedWithComments(TestAtomFeed):
++    """
++    A feed to test that Atom feeds work with item_comments.
++    """
++    def item_comments(self, item):
++        return f'http://example.com/blog/{item.pk}/comments/'
++
++
++class TestRss2FeedWithCommentsViaExtra(TestRss2Feed):
++    """
++    A feed to test that RSS feeds work with comments via item_extra_kwargs.
++    This tests backward compatibility.
++    """
++    def item_extra_kwargs(self, item):
++        return {'comments': f'http://example.com/blog/{item.pk}/comments-extra/'}
++
++
++class TestRss2FeedWithBothCommentsMethods(TestRss2Feed):
++    """
++    A feed to test that item_comments takes precedence over item_extra_kwargs.
++    """
++    def item_comments(self, item):
++        return f'http://example.com/blog/{item.pk}/comments-direct/'
++    
++    def item_extra_kwargs(self, item):
++        return {'comments': f'http://example.com/blog/{item.pk}/comments-extra/'}
+diff --git a/tests/syndication_tests/tests.py b/tests/syndication_tests/tests.py
+index dab7ebab33..c3131c45a9 100644
+--- a/tests/syndication_tests/tests.py
++++ b/tests/syndication_tests/tests.py
+@@ -497,6 +497,88 @@ class SyndicationFeedTest(FeedTestCase):
+             'description': 'My first entry (foo is bar)\n',
+         })
+ 
++    def test_rss2_feed_with_comments(self):
++        """
++        Test that RSS feeds include comments when item_comments is defined.
++        """
++        response = self.client.get('/syndication/rss2/comments/')
++        doc = minidom.parseString(response.content)
++        chan = doc.getElementsByTagName('rss')[0].getElementsByTagName('channel')[0]
++        items = chan.getElementsByTagName('item')
++        
++        # Check that comments element is present in each item
++        for item in items:
++            comments_elements = item.getElementsByTagName('comments')
++            self.assertEqual(len(comments_elements), 1)
++            
++            # Get the item's ID from the link to verify the comment URL
++            link = item.getElementsByTagName('link')[0].firstChild.wholeText
++            item_id = link.split('/')[-2]  # Extract ID from URL like http://example.com/blog/1/
++            expected_comments_url = f'http://example.com/blog/{item_id}/comments/'
++            actual_comments_url = comments_elements[0].firstChild.wholeText
++            self.assertEqual(actual_comments_url, expected_comments_url)
++
++    def test_atom_feed_with_comments(self):
++        """
++        Test that Atom feeds include comments when item_comments is defined.
++        Note: Atom feeds don't have a standard comments element, but the 
++        comments data should still be passed to the feed generator.
++        """
++        response = self.client.get('/syndication/atom/comments/')
++        doc = minidom.parseString(response.content)
++        feed = doc.getElementsByTagName('feed')[0]
++        entries = feed.getElementsByTagName('entry')
++        
++        # For Atom feeds, comments aren't rendered in the XML by default,
++        # but we can verify the feed was generated without errors
++        self.assertTrue(len(entries) > 0)
++
++    def test_rss2_feed_with_comments_via_extra_kwargs(self):
++        """
++        Test that RSS feeds include comments when defined via item_extra_kwargs.
++        This ensures backward compatibility.
++        """
++        response = self.client.get('/syndication/rss2/comments-extra/')
++        doc = minidom.parseString(response.content)
++        chan = doc.getElementsByTagName('rss')[0].getElementsByTagName('channel')[0]
++        items = chan.getElementsByTagName('item')
++        
++        # Check that comments element is present in each item
++        for item in items:
++            comments_elements = item.getElementsByTagName('comments')
++            self.assertEqual(len(comments_elements), 1)
++            
++            # Get the item's ID from the link to verify the comment URL
++            link = item.getElementsByTagName('link')[0].firstChild.wholeText
++            item_id = link.split('/')[-2]  # Extract ID from URL like http://example.com/blog/1/
++            expected_comments_url = f'http://example.com/blog/{item_id}/comments-extra/'
++            actual_comments_url = comments_elements[0].firstChild.wholeText
++            self.assertEqual(actual_comments_url, expected_comments_url)
++
++    def test_rss2_feed_comments_precedence(self):
++        """
++        Test that item_comments takes precedence over item_extra_kwargs when both are defined.
++        """
++        response = self.client.get('/syndication/rss2/comments-both/')
++        doc = minidom.parseString(response.content)
++        chan = doc.getElementsByTagName('rss')[0].getElementsByTagName('channel')[0]
++        items = chan.getElementsByTagName('item')
++        
++        # Check that comments element uses the item_comments method, not item_extra_kwargs
++        for item in items:
++            comments_elements = item.getElementsByTagName('comments')
++            self.assertEqual(len(comments_elements), 1)
++            
++            # Get the item's ID from the link to verify the comment URL
++            link = item.getElementsByTagName('link')[0].firstChild.wholeText
++            item_id = link.split('/')[-2]  # Extract ID from URL like http://example.com/blog/1/
++            expected_comments_url = f'http://example.com/blog/{item_id}/comments-direct/'
++            actual_comments_url = comments_elements[0].firstChild.wholeText
++            self.assertEqual(actual_comments_url, expected_comments_url)
++            
++            # Ensure it's NOT the extra kwargs version
++            self.assertNotEqual(actual_comments_url, f'http://example.com/blog/{item_id}/comments-extra/')
++
+     def test_add_domain(self):
+         """
+         add_domain() prefixes domains onto the correct URLs.
+diff --git a/tests/syndication_tests/urls.py b/tests/syndication_tests/urls.py
+index bff7bd0c8d..9492179348 100644
+--- a/tests/syndication_tests/urls.py
++++ b/tests/syndication_tests/urls.py
+@@ -26,4 +26,8 @@ urlpatterns = [
+     path('syndication/rss2/multiple-enclosure/', feeds.TestMultipleEnclosureRSSFeed()),
+     path('syndication/atom/single-enclosure/', feeds.TestSingleEnclosureAtomFeed()),
+     path('syndication/atom/multiple-enclosure/', feeds.TestMultipleEnclosureAtomFeed()),
++    path('syndication/rss2/comments/', feeds.TestRss2FeedWithComments()),
++    path('syndication/atom/comments/', feeds.TestAtomFeedWithComments()),
++    path('syndication/rss2/comments-extra/', feeds.TestRss2FeedWithCommentsViaExtra()),
++    path('syndication/rss2/comments-both/', feeds.TestRss2FeedWithBothCommentsMethods()),
+ ]

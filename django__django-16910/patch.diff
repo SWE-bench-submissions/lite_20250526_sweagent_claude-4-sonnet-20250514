@@ -1,0 +1,19 @@
+diff --git a/django/db/models/sql/compiler.py b/django/db/models/sql/compiler.py
+index b28dc925ba..3637f64ea2 100644
+--- a/django/db/models/sql/compiler.py
++++ b/django/db/models/sql/compiler.py
+@@ -1250,7 +1250,13 @@ class SQLCompiler:
+                 if o.field.unique and not o.many_to_many
+             ]
+             for related_field, model in related_fields:
+-                related_select_mask = select_mask.get(related_field) or {}
++                # For reverse OneToOneField relations that are not parent links,
++                # use the remote_field as the key to look up the select mask.
++                # For parent links (inheritance), use the original field as the key.
++                if not related_field.remote_field.parent_link:
++                    related_select_mask = select_mask.get(related_field.remote_field) or {}
++                else:
++                    related_select_mask = select_mask.get(related_field) or {}
+                 if not select_related_descend(
+                     related_field,
+                     restricted,

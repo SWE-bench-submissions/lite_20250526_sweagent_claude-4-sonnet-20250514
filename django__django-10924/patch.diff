@@ -1,0 +1,51 @@
+diff --git a/django/db/models/fields/__init__.py b/django/db/models/fields/__init__.py
+index 0c64748ccd..c599684ec6 100644
+--- a/django/db/models/fields/__init__.py
++++ b/django/db/models/fields/__init__.py
+@@ -1668,10 +1668,19 @@ class FilePathField(Field):
+         kwargs.setdefault('max_length', 100)
+         super().__init__(verbose_name, name, **kwargs)
+ 
++    def _get_path(self):
++        """
++        Return the path, calling it if it's a callable.
++        """
++        if callable(self.path):
++            return self.path()
++        return self.path
++
+     def check(self, **kwargs):
+         return [
+             *super().check(**kwargs),
+             *self._check_allowing_files_or_folders(**kwargs),
++            *self._check_path(**kwargs),
+         ]
+ 
+     def _check_allowing_files_or_folders(self, **kwargs):
+@@ -1685,6 +1694,17 @@ class FilePathField(Field):
+             ]
+         return []
+ 
++    def _check_path(self, **kwargs):
++        if not (isinstance(self.path, str) or callable(self.path)):
++            return [
++                checks.Error(
++                    "FilePathField 'path' argument must be a string or callable.",
++                    obj=self,
++                    id='fields.E141',
++                )
++            ]
++        return []
++
+     def deconstruct(self):
+         name, path, args, kwargs = super().deconstruct()
+         if self.path != '':
+@@ -1709,7 +1729,7 @@ class FilePathField(Field):
+ 
+     def formfield(self, **kwargs):
+         return super().formfield(**{
+-            'path': self.path,
++            'path': self._get_path(),
+             'match': self.match,
+             'recursive': self.recursive,
+             'form_class': forms.FilePathField,

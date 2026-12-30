@@ -1,0 +1,71 @@
+diff --git a/django/db/models/fields/__init__.py b/django/db/models/fields/__init__.py
+index 9ce46e3f73..582636481f 100644
+--- a/django/db/models/fields/__init__.py
++++ b/django/db/models/fields/__init__.py
+@@ -955,6 +955,7 @@ class CharField(Field):
+         return [
+             *super().check(**kwargs),
+             *self._check_max_length_attribute(**kwargs),
++            *self._check_choices_max_length(**kwargs),
+         ]
+ 
+     def _check_max_length_attribute(self, **kwargs):
+@@ -978,6 +979,58 @@ class CharField(Field):
+         else:
+             return []
+ 
++    def _check_choices_max_length(self, **kwargs):
++        """
++        Check that choice values don't exceed the field's max_length.
++        """
++        if not self.choices or self.max_length is None:
++            return []
++
++        choice_max_length = 0
++        invalid_choices = []
++
++        def check_choice_value(value):
++            """Check a single choice value and track the longest one."""
++            nonlocal choice_max_length, invalid_choices
++            if value is not None:
++                value_str = str(value)
++                value_length = len(value_str)
++                if value_length > choice_max_length:
++                    choice_max_length = value_length
++                if value_length > self.max_length:
++                    invalid_choices.append((value_str, value_length))
++
++        # Process choices, handling both flat choices and grouped choices
++        for choice_item in self.choices:
++            if isinstance(choice_item, (list, tuple)) and len(choice_item) == 2:
++                choice_value, choice_display = choice_item
++                # Check if this is a group (choice_display is a list/tuple of choices)
++                if isinstance(choice_display, (list, tuple)):
++                    # This is a grouped choice
++                    for sub_choice in choice_display:
++                        if isinstance(sub_choice, (list, tuple)) and len(sub_choice) >= 2:
++                            sub_value, sub_display = sub_choice[0], sub_choice[1]
++                            check_choice_value(sub_value)
++                else:
++                    # This is a flat choice
++                    check_choice_value(choice_value)
++
++        if invalid_choices:
++            invalid_choices_str = ', '.join(
++                f"'{choice}' ({length} characters)" 
++                for choice, length in invalid_choices
++            )
++            return [
++                checks.Error(
++                    f"'max_length' is too small to fit the longest value "
++                    f"in 'choices' ({choice_max_length} characters): {invalid_choices_str}.",
++                    hint=f"Increase 'max_length' to at least {choice_max_length}.",
++                    obj=self,
++                    id='fields.E009',
++                )
++            ]
++        return []
++
+     def cast_db_type(self, connection):
+         if self.max_length is None:
+             return connection.ops.cast_char_field_without_max_length

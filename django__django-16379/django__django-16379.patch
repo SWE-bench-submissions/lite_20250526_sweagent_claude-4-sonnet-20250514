@@ -1,0 +1,42 @@
+diff --git a/sympy/parsing/latex/_parse_latex_antlr.py b/sympy/parsing/latex/_parse_latex_antlr.py
+index 2e4a45ad20..6c20f8b575 100644
+--- a/sympy/parsing/latex/_parse_latex_antlr.py
++++ b/sympy/parsing/latex/_parse_latex_antlr.py
+@@ -382,6 +382,37 @@ def convert_frac(frac):
+ 
+     expr_top = convert_expr(frac.upper)
+     expr_bot = convert_expr(frac.lower)
++    
++    # Special handling for when the denominator is a fraction
++    # to avoid confusing string representations
++    if isinstance(expr_bot, sympy.Pow) and expr_bot.exp == -1:
++        # expr_bot is something like 1/c^2, which is Pow(c^2, -1)
++        # For \frac{num}{\frac{1}{denom}}, we want num * denom
++        bot_denom = expr_bot.base  # This is c^2 in the case of 1/c^2
++        return sympy.Mul(expr_top, bot_denom, evaluate=False)
++    elif (isinstance(expr_bot, sympy.Mul) and 
++          len(expr_bot.args) == 2 and
++          any(isinstance(arg, sympy.Pow) and arg.exp == -1 for arg in expr_bot.args)):
++        # expr_bot is a fraction like a/b represented as Mul(a, Pow(b, -1))
++        # For a fraction like \frac{num}{\frac{a}{b}}, we want num * b/a
++        # Find the numerator and denominator of expr_bot
++        bot_num = None
++        bot_denom = None
++        for arg in expr_bot.args:
++            if isinstance(arg, sympy.Pow) and arg.exp == -1:
++                bot_denom = arg.base
++            else:
++                bot_num = arg
++        
++        if bot_num is not None and bot_denom is not None:
++            # Create (expr_top * bot_denom) / bot_num
++            new_num = sympy.Mul(expr_top, bot_denom, evaluate=False)
++            if bot_num == 1:
++                return new_num
++            else:
++                return sympy.Mul(new_num, sympy.Pow(bot_num, -1, evaluate=False), evaluate=False)
++    
++    # Default case: create Mul(expr_top, Pow(expr_bot, -1))
+     inverse_denom = sympy.Pow(expr_bot, -1, evaluate=False)
+     if expr_top == 1:
+         return inverse_denom

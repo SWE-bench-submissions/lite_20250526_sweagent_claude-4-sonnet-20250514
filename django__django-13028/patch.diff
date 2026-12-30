@@ -1,0 +1,132 @@
+diff --git a/django/db/models/sql/query.py b/django/db/models/sql/query.py
+index ce18098fd2..f81367f7e9 100644
+--- a/django/db/models/sql/query.py
++++ b/django/db/models/sql/query.py
+@@ -1124,7 +1124,9 @@ class Query(BaseExpression):
+ 
+     def check_filterable(self, expression):
+         """Raise an error if expression cannot be used in a WHERE clause."""
+-        if not getattr(expression, 'filterable', True):
++        # Only check the filterable attribute for database expressions,
++        # not for model instances which might have a 'filterable' field.
++        if isinstance(expression, BaseExpression) and not getattr(expression, 'filterable', True):
+             raise NotSupportedError(
+                 expression.__class__.__name__ + ' is disallowed in the filter '
+                 'clause.'
+diff --git a/tests/queries/models.py b/tests/queries/models.py
+index 247d4b7671..53881aa3ae 100644
+--- a/tests/queries/models.py
++++ b/tests/queries/models.py
+@@ -745,3 +745,16 @@ class JSONFieldNullable(models.Model):
+ 
+     class Meta:
+         required_db_features = {'supports_json_field'}
++
++
++# Models for testing filterable field regression
++class FilterableFieldModel(models.Model):
++    """Model with a field named 'filterable' to test the regression."""
++    name = models.CharField(max_length=100)
++    filterable = models.BooleanField(default=False)
++
++
++class RelatedToFilterableModel(models.Model):
++    """Model that references FilterableFieldModel."""
++    title = models.CharField(max_length=100)
++    related = models.ForeignKey(FilterableFieldModel, on_delete=models.CASCADE)
+diff --git a/tests/queries/tests.py b/tests/queries/tests.py
+index cd31453d08..f20a178f59 100644
+--- a/tests/queries/tests.py
++++ b/tests/queries/tests.py
+@@ -20,14 +20,14 @@ from .models import (
+     CategoryRelationship, Celebrity, Channel, Chapter, Child, ChildObjectA,
+     Classroom, CommonMixedCaseForeignKeys, Company, Cover, CustomPk,
+     CustomPkTag, DateTimePK, Detail, DumbCategory, Eaten, Employment,
+-    ExtraInfo, Fan, Food, Identifier, Individual, Item, Job,
++    ExtraInfo, Fan, FilterableFieldModel, Food, Identifier, Individual, Item, Job,
+     JobResponsibilities, Join, LeafA, LeafB, LoopX, LoopZ, ManagedModel,
+     Member, MixedCaseDbColumnCategoryItem, MixedCaseFieldCategoryItem, ModelA,
+     ModelB, ModelC, ModelD, MyObject, NamedCategory, Node, Note, NullableName,
+     Number, ObjectA, ObjectB, ObjectC, OneToOneCategory, Order, OrderItem,
+     Page, Paragraph, Person, Plaything, PointerA, Program, ProxyCategory,
+     ProxyObjectA, ProxyObjectB, Ranking, Related, RelatedIndividual,
+-    RelatedObject, Report, ReportComment, ReservedName, Responsibility, School,
++    RelatedObject, RelatedToFilterableModel, Report, ReportComment, ReservedName, Responsibility, School,
+     SharedConnection, SimpleCategory, SingleObject, SpecialCategory, Staff,
+     StaffUser, Student, Tag, Task, Teacher, Ticket21203Child,
+     Ticket21203Parent, Ticket23605A, Ticket23605B, Ticket23605C, TvChef, Valid,
+@@ -3974,3 +3974,74 @@ class Ticket23622Tests(TestCase):
+             set(Ticket23605A.objects.filter(qy).values_list('pk', flat=True))
+         )
+         self.assertSequenceEqual(Ticket23605A.objects.filter(qx), [a2])
++
++
++class FilterableFieldRegressionTests(TestCase):
++    """
++    Test that model instances with a 'filterable' field can be used in filters.
++    
++    This is a regression test for the issue where Django's check_filterable
++    method would incorrectly check the value of a model field named 'filterable'
++    instead of checking if the model instance itself is filterable for use in queries.
++    """
++    
++    def test_model_with_filterable_false_field(self):
++        """Test filtering with model instance that has filterable=False field."""
++        # Create a model instance with filterable=False
++        filterable_model = FilterableFieldModel.objects.create(
++            name="Test Model",
++            filterable=False
++        )
++        
++        # Create a related model
++        related = RelatedToFilterableModel.objects.create(
++            title="Test Related",
++            related=filterable_model
++        )
++        
++        # This should work - the model instance should be usable in filters
++        # regardless of its 'filterable' field value
++        result = RelatedToFilterableModel.objects.filter(related=filterable_model)
++        self.assertEqual(result.count(), 1)
++        self.assertEqual(result.first(), related)
++    
++    def test_model_with_filterable_true_field(self):
++        """Test filtering with model instance that has filterable=True field."""
++        # Create a model instance with filterable=True
++        filterable_model = FilterableFieldModel.objects.create(
++            name="Test Model",
++            filterable=True
++        )
++        
++        # Create a related model
++        related = RelatedToFilterableModel.objects.create(
++            title="Test Related",
++            related=filterable_model
++        )
++        
++        # This should also work
++        result = RelatedToFilterableModel.objects.filter(related=filterable_model)
++        self.assertEqual(result.count(), 1)
++        self.assertEqual(result.first(), related)
++    
++    def test_multiple_instances_with_different_filterable_values(self):
++        """Test filtering works with multiple instances having different filterable values."""
++        # Create multiple instances with different filterable values
++        model1 = FilterableFieldModel.objects.create(name="Model 1", filterable=False)
++        model2 = FilterableFieldModel.objects.create(name="Model 2", filterable=True)
++        
++        related1 = RelatedToFilterableModel.objects.create(title="Related 1", related=model1)
++        related2 = RelatedToFilterableModel.objects.create(title="Related 2", related=model2)
++        
++        # Test filtering with each instance
++        result1 = RelatedToFilterableModel.objects.filter(related=model1)
++        self.assertEqual(result1.count(), 1)
++        self.assertEqual(result1.first(), related1)
++        
++        result2 = RelatedToFilterableModel.objects.filter(related=model2)
++        self.assertEqual(result2.count(), 1)
++        self.assertEqual(result2.first(), related2)
++        
++        # Test filtering with both instances
++        result_both = RelatedToFilterableModel.objects.filter(related__in=[model1, model2])
++        self.assertEqual(result_both.count(), 2)

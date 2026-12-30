@@ -1,0 +1,31 @@
+diff --git a/lib/matplotlib/axis.py b/lib/matplotlib/axis.py
+index af0815d41d..94d34de5e8 100644
+--- a/lib/matplotlib/axis.py
++++ b/lib/matplotlib/axis.py
+@@ -2021,6 +2021,26 @@ class Axis(martist.Artist):
+         other limits, you should set the limits explicitly after setting the
+         ticks.
+         """
++        # Validate kwargs are valid Text properties, even if labels is None
++        if kwargs:
++            if labels is None:
++                # If labels is None but kwargs are provided, validate the kwargs
++                # and raise an error since they won't have any effect
++                try:
++                    # Create a dummy Text object to validate kwargs
++                    dummy_text = mtext.Text()
++                    dummy_text._internal_update(kwargs)
++                except AttributeError as e:
++                    # Re-raise with a more specific error message
++                    raise AttributeError(str(e)) from None
++                
++                # If validation passes, raise an error since kwargs won't be used
++                raise ValueError(
++                    "Text properties passed as keyword arguments but no "
++                    "labels were provided. Either provide labels or use "
++                    "Axes.tick_params() to set tick properties."
++                )
++        
+         result = self._set_tick_locations(ticks, minor=minor)
+         if labels is not None:
+             self.set_ticklabels(labels, minor=minor, **kwargs)

@@ -1,0 +1,22 @@
+diff --git a/django/db/models/expressions.py b/django/db/models/expressions.py
+index 8642e1f151..990df12310 100644
+--- a/django/db/models/expressions.py
++++ b/django/db/models/expressions.py
+@@ -979,7 +979,16 @@ class ExpressionWrapper(SQLiteNumericMixin, Expression):
+         return super().get_group_by_cols()
+ 
+     def as_sql(self, compiler, connection):
+-        return compiler.compile(self.expression)
++        sql, params = compiler.compile(self.expression)
++        if not sql:
++            # Handle the case where the expression compiles to an empty string.
++            # This can happen with negated empty conditions like ~Q(pk__in=[]).
++            # For boolean fields, an empty condition typically means "always true".
++            if hasattr(self.output_field, 'get_internal_type') and self.output_field.get_internal_type() == 'BooleanField':
++                return '1', []
++            # For other field types, we don't have a clear default, so return the empty result
++            return sql, params
++        return sql, params
+ 
+     def __repr__(self):
+         return "{}({})".format(self.__class__.__name__, self.expression)

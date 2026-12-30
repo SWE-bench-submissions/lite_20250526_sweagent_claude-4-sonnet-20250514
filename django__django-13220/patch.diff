@@ -1,0 +1,80 @@
+diff --git a/django/core/exceptions.py b/django/core/exceptions.py
+index dc084b8692..cc3c12f076 100644
+--- a/django/core/exceptions.py
++++ b/django/core/exceptions.py
+@@ -182,6 +182,75 @@ class ValidationError(Exception):
+     def __repr__(self):
+         return 'ValidationError(%s)' % self
+ 
++    def __eq__(self, other):
++        if not isinstance(other, ValidationError):
++            return False
++        
++        # Compare based on the internal structure
++        if hasattr(self, 'error_dict') and hasattr(other, 'error_dict'):
++            # Both have error_dict - compare field by field
++            if set(self.error_dict.keys()) != set(other.error_dict.keys()):
++                return False
++            
++            for field in self.error_dict:
++                # Compare error lists for each field, order-independent
++                self_errors = self._normalize_error_list(self.error_dict[field])
++                other_errors = self._normalize_error_list(other.error_dict[field])
++                if set(self_errors) != set(other_errors):
++                    return False
++            return True
++            
++        elif hasattr(self, 'error_dict') or hasattr(other, 'error_dict'):
++            # One has error_dict, the other doesn't - not equal
++            return False
++            
++        else:
++            # Both have error_list - compare order-independent
++            self_errors = self._normalize_error_list(self.error_list)
++            other_errors = self._normalize_error_list(other.error_list)
++            return set(self_errors) == set(other_errors)
++    
++    def __hash__(self):
++        """
++        Return a hash value for the ValidationError.
++        This ensures that ValidationErrors that compare equal have the same hash.
++        """
++        if hasattr(self, 'error_dict'):
++            # For error_dict, create a frozenset of (field, frozenset(errors)) tuples
++            items = []
++            for field, errors in self.error_dict.items():
++                normalized_errors = frozenset(self._normalize_error_list(errors))
++                items.append((field, normalized_errors))
++            return hash(frozenset(items))
++        else:
++            # For error_list, create a frozenset of normalized errors
++            normalized_errors = frozenset(self._normalize_error_list(self.error_list))
++            return hash(normalized_errors)
++    
++    def _normalize_error_list(self, error_list):
++        """
++        Convert a list of ValidationError instances to a normalized tuple format
++        for comparison purposes.
++        """
++        normalized = []
++        for error in error_list:
++            # Create a tuple of (message, code, params) for comparison
++            # Handle params by converting to sorted tuple of items for hashability
++            params_tuple = None
++            if error.params:
++                if isinstance(error.params, dict):
++                    params_tuple = tuple(sorted(error.params.items()))
++                else:
++                    # For non-dict params, convert to tuple if possible
++                    try:
++                        params_tuple = tuple(error.params)
++                    except TypeError:
++                        # If not iterable, just use the value
++                        params_tuple = (error.params,)
++            
++            normalized.append((error.message, error.code, params_tuple))
++        return normalized
++
+ 
+ class EmptyResultSet(Exception):
+     """A database query predicate is impossible."""

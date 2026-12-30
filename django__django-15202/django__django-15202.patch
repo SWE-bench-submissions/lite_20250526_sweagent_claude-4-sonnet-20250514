@@ -1,0 +1,31 @@
+diff --git a/django/db/migrations/serializer.py b/django/db/migrations/serializer.py
+index 38da1e6ecc..9f7d2f77ff 100644
+--- a/django/db/migrations/serializer.py
++++ b/django/db/migrations/serializer.py
+@@ -125,6 +125,26 @@ class EnumSerializer(BaseSerializer):
+     def serialize(self):
+         enum_class = self.value.__class__
+         module = enum_class.__module__
++        if self.value.name is None:
++            # Handle combined flags by decomposing them
++            decomposed_flags, remainder = enum._decompose(enum_class, self.value)
++            if decomposed_flags:
++                # Filter out any flags that don't have names (like zero values)
++                named_flags = [flag for flag in decomposed_flags if flag.name is not None]
++                if named_flags:
++                    # Create an expression that ORs the individual flags together
++                    flag_parts = []
++                    for flag in named_flags:
++                        flag_parts.append("%s.%s['%s']" % (module, enum_class.__qualname__, flag.name))
++                    return (
++                        " | ".join(flag_parts),
++                        {"import %s" % module},
++                    )
++            # If we can't decompose into named flags, fall back to using the value directly
++            return (
++                "%s.%s(%r)" % (module, enum_class.__qualname__, self.value.value),
++                {"import %s" % module},
++            )
+         return (
+             "%s.%s[%r]" % (module, enum_class.__qualname__, self.value.name),
+             {"import %s" % module},
