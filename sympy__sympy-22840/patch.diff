@@ -1,0 +1,42 @@
+diff --git a/sympy/simplify/cse_main.py b/sympy/simplify/cse_main.py
+index d649dd02a9..188c8698da 100644
+--- a/sympy/simplify/cse_main.py
++++ b/sympy/simplify/cse_main.py
+@@ -616,6 +616,37 @@ def _find_repeated(expr):
+         if isinstance(e, Basic):
+             _find_repeated(e)
+ 
++    # Filter out MatrixSymbols that are only used in MatrixElement contexts
++    # This prevents unnecessary extraction of matrix symbols when they're only used for element access
++    def _is_matrix_symbol_only_in_elements(matrix_symbol, expressions):
++        """Check if a MatrixSymbol only appears as parent of MatrixElement expressions"""
++        from sympy.matrices.expressions.matexpr import MatrixElement
++        
++        def _check_usage(expr):
++            if expr == matrix_symbol:
++                return False  # Found the matrix symbol in a non-element context
++            if isinstance(expr, MatrixElement) and expr.parent == matrix_symbol:
++                return True  # Found it in element context, continue checking
++            if hasattr(expr, 'args'):
++                for arg in expr.args:
++                    if not _check_usage(arg):
++                        return False
++            return True
++        
++        for expr in expressions:
++            if not _check_usage(expr):
++                return False
++        return True
++    
++    # Remove MatrixSymbols from to_eliminate if they're only used for element access
++    matrix_symbols_to_remove = set()
++    for expr in to_eliminate:
++        if isinstance(expr, MatrixSymbol):
++            if _is_matrix_symbol_only_in_elements(expr, exprs):
++                matrix_symbols_to_remove.add(expr)
++    
++    to_eliminate -= matrix_symbols_to_remove
++
+     ## Rebuild tree
+ 
+     # Remove symbols from the generator that conflict with names in the expressions.

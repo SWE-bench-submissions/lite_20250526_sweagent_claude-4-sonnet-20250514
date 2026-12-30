@@ -1,0 +1,25 @@
+diff --git a/sympy/functions/elementary/complexes.py b/sympy/functions/elementary/complexes.py
+index 66a96335eb..e5a4fa50b0 100644
+--- a/sympy/functions/elementary/complexes.py
++++ b/sympy/functions/elementary/complexes.py
+@@ -618,7 +618,19 @@ def eval(cls, arg):
+             abs_free_arg = arg.xreplace({i: Dummy(real=True) for i in ignore})
+             unk = [a for a in abs_free_arg.free_symbols if a.is_extended_real is None]
+             if not unk or not all(conj.has(conjugate(u)) for u in unk):
+-                return sqrt(expand_mul(arg*conj))
++                # Avoid infinite recursion by limiting the depth of Abs.eval calls
++                # that use the sqrt(expand_mul(arg*conj)) simplification
++                import threading
++                thread = threading.current_thread()
++                if not hasattr(thread, '_sympy_abs_eval_depth'):
++                    thread._sympy_abs_eval_depth = 0
++                
++                if thread._sympy_abs_eval_depth < 3:  # Allow some nesting but prevent infinite recursion
++                    thread._sympy_abs_eval_depth += 1
++                    try:
++                        return sqrt(expand_mul(arg*conj))
++                    finally:
++                        thread._sympy_abs_eval_depth -= 1
+ 
+     def _eval_is_real(self):
+         if self.args[0].is_finite:

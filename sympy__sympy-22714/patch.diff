@@ -1,0 +1,29 @@
+diff --git a/sympy/geometry/point.py b/sympy/geometry/point.py
+index 73c20334d0..11cd8c7163 100644
+--- a/sympy/geometry/point.py
++++ b/sympy/geometry/point.py
+@@ -152,7 +152,23 @@ def __new__(cls, *args, **kwargs):
+                         'warn' or 'ignore'.'''))
+         if any(coords[dim:]):
+             raise ValueError('Nonzero coordinates cannot be removed.')
+-        if any(a.is_number and im(a) for a in coords):
++        def has_nonzero_imaginary(coord):
++            if not coord.is_number:
++                return False
++            im_part = im(coord)
++            if not im_part:
++                return False
++            try:
++                return not im_part.is_zero
++            except RecursionError:
++                # Fallback for potential recursion issues
++                try:
++                    return not im_part.equals(0)
++                except:
++                    # If all else fails, assume it has imaginary part to be safe
++                    return True
++        
++        if any(has_nonzero_imaginary(a) for a in coords):
+             raise ValueError('Imaginary coordinates are not permitted.')
+         if not all(isinstance(a, Expr) for a in coords):
+             raise TypeError('Coordinates must be valid SymPy expressions.')

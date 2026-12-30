@@ -1,0 +1,55 @@
+diff --git a/sympy/physics/units/unitsystem.py b/sympy/physics/units/unitsystem.py
+index 3daf84c108..83e4cb1a52 100644
+--- a/sympy/physics/units/unitsystem.py
++++ b/sympy/physics/units/unitsystem.py
+@@ -192,8 +192,48 @@ def _collect_factor_and_dimension(self, expr):
+         elif isinstance(expr, Function):
+             fds = [self._collect_factor_and_dimension(
+                 arg) for arg in expr.args]
+-            return (expr.func(*(f[0] for f in fds)),
+-                    *(d[1] for d in fds))
++            dims = [d[1] for d in fds]
++            
++            # Import function types for classification
++            from sympy.functions.elementary.trigonometric import TrigonometricFunction
++            from sympy.functions.elementary.hyperbolic import HyperbolicFunction
++            from sympy.functions.elementary.exponential import ExpBase, log
++            from sympy.functions.elementary.complexes import Abs
++            from sympy.functions.elementary.miscellaneous import sqrt
++            
++            # Dimension-preserving functions
++            if isinstance(expr, (Abs,)) or expr.func == sqrt:
++                # These functions preserve the dimension of their argument
++                if len(dims) == 1:
++                    return expr.func(fds[0][0]), dims[0]
++                else:
++                    # For multi-argument functions, we'd need specific logic
++                    return expr.func(*(f[0] for f in fds)), dims[0]
++            
++            # Logarithmic functions - can take any dimension, return dimensionless
++            elif isinstance(expr, log):
++                return expr.func(*(f[0] for f in fds)), Dimension(1)
++            
++            # Functions that require dimensionless arguments
++            elif isinstance(expr, (TrigonometricFunction, HyperbolicFunction, ExpBase)):
++                # Check if all arguments are dimensionless
++                if all(self.get_dimension_system().is_dimensionless(dim) for dim in dims):
++                    return expr.func(*(f[0] for f in fds)), Dimension(1)
++                else:
++                    raise ValueError(
++                        'Dimension of "{}" is {}, '
++                        'but it should be Dimension(1)'.format(
++                            expr, dims[0] if len(dims) == 1 else dims))
++            
++            # Default case: check if all arguments are dimensionless
++            else:
++                if all(self.get_dimension_system().is_dimensionless(dim) for dim in dims):
++                    return expr.func(*(f[0] for f in fds)), Dimension(1)
++                else:
++                    # For unknown functions, preserve the behavior from get_dimensional_expr
++                    # Return the function with the factors, but we need to determine the dimension
++                    # For now, let's assume the function preserves the dimension of the first argument
++                    return expr.func(*(f[0] for f in fds)), dims[0] if dims else Dimension(1)
+         elif isinstance(expr, Dimension):
+             return S.One, expr
+         else:
