@@ -1,0 +1,143 @@
+diff --git a/lib/mpl_toolkits/axes_grid1/axes_grid.py b/lib/mpl_toolkits/axes_grid1/axes_grid.py
+index 2b1b1d3200..d54a546248 100644
+--- a/lib/mpl_toolkits/axes_grid1/axes_grid.py
++++ b/lib/mpl_toolkits/axes_grid1/axes_grid.py
+@@ -13,8 +13,24 @@ from .mpl_axes import Axes
+ def _tick_only(ax, bottom_on, left_on):
+     bottom_off = not bottom_on
+     left_off = not left_on
+-    ax.axis["bottom"].toggle(ticklabels=bottom_off, label=bottom_off)
+-    ax.axis["left"].toggle(ticklabels=left_off, label=left_off)
++    
++    # Check if ax.axis is subscriptable and has the expected toggle method
++    # (mpl_toolkits.axes_grid1.mpl_axes.Axes)
++    try:
++        if (hasattr(ax.axis, '__getitem__') and 
++            "bottom" in ax.axis and "left" in ax.axis and
++            hasattr(ax.axis["bottom"], 'toggle') and
++            hasattr(ax.axis["left"], 'toggle')):
++            ax.axis["bottom"].toggle(ticklabels=bottom_off, label=bottom_off)
++            ax.axis["left"].toggle(ticklabels=left_off, label=left_off)
++        else:
++            # For regular matplotlib axes (and subclasses like GeoAxes)
++            ax.tick_params(bottom=bottom_on, labelbottom=bottom_on,
++                          left=left_on, labelleft=left_on)
++    except (TypeError, KeyError, AttributeError):
++        # Fallback to tick_params for any unexpected axis attribute structure
++        ax.tick_params(bottom=bottom_on, labelbottom=bottom_on,
++                      left=left_on, labelleft=left_on)
+ 
+ 
+ class CbarAxesBase:
+diff --git a/lib/mpl_toolkits/axes_grid1/parasite_axes.py b/lib/mpl_toolkits/axes_grid1/parasite_axes.py
+index cafd06adba..b53178228d 100644
+--- a/lib/mpl_toolkits/axes_grid1/parasite_axes.py
++++ b/lib/mpl_toolkits/axes_grid1/parasite_axes.py
+@@ -5,6 +5,68 @@ from matplotlib.transforms import Bbox
+ from .mpl_axes import Axes
+ 
+ 
++def _set_axis_visibility(ax, axis_names, visible):
++    """
++    Set visibility of axis/axes for both mpl_toolkits and regular matplotlib axes.
++    
++    Parameters
++    ----------
++    ax : Axes
++        The axes instance
++    axis_names : str or tuple of str
++        Name(s) of the axis/axes to modify ("left", "right", "top", "bottom")
++    visible : bool
++        Whether to make the axis/axes visible
++    """
++    if isinstance(axis_names, str):
++        axis_names = (axis_names,)
++    
++    # Check if ax.axis is subscriptable and has the expected structure
++    # (mpl_toolkits.axes_grid1.mpl_axes.Axes)
++    try:
++        if (hasattr(ax.axis, '__getitem__') and 
++            all(name in ax.axis for name in axis_names) and
++            all(hasattr(ax.axis[name], 'set_visible') for name in axis_names)):
++            # Use the mpl_toolkits axis interface
++            if len(axis_names) == 1:
++                ax.axis[axis_names[0]].set_visible(visible)
++            else:
++                ax.axis[axis_names].set_visible(visible)
++        else:
++            # Fallback for regular matplotlib axes
++            _set_axis_visibility_fallback(ax, axis_names, visible)
++    except (TypeError, KeyError, AttributeError):
++        # Fallback for any unexpected axis attribute structure
++        _set_axis_visibility_fallback(ax, axis_names, visible)
++
++
++def _set_axis_visibility_fallback(ax, axis_names, visible):
++    """
++    Fallback method to set axis visibility for regular matplotlib axes.
++    """
++    for name in axis_names:
++        if name in ("left", "right"):
++            # Y-axis related
++            if name == "left":
++                ax.tick_params(left=visible, labelleft=visible)
++                if hasattr(ax, 'spines') and 'left' in ax.spines:
++                    ax.spines['left'].set_visible(visible)
++            elif name == "right":
++                ax.tick_params(right=visible, labelright=visible)
++                if hasattr(ax, 'spines') and 'right' in ax.spines:
++                    ax.spines['right'].set_visible(visible)
++        elif name in ("top", "bottom"):
++            # X-axis related
++            if name == "bottom":
++                ax.tick_params(bottom=visible, labelbottom=visible)
++                if hasattr(ax, 'spines') and 'bottom' in ax.spines:
++                    ax.spines['bottom'].set_visible(visible)
++            elif name == "top":
++                ax.tick_params(top=visible, labeltop=visible)
++                if hasattr(ax, 'spines') and 'top' in ax.spines:
++                    ax.spines['top'].set_visible(visible)
++
++
+ class ParasiteAxesBase:
+ 
+     def __init__(self, parent_axes, aux_transform=None,
+@@ -158,9 +220,9 @@ class HostAxesBase:
+         will have ticks on the right.
+         """
+         ax = self._add_twin_axes(axes_class, sharex=self)
+-        self.axis["right"].set_visible(False)
+-        ax.axis["right"].set_visible(True)
+-        ax.axis["left", "top", "bottom"].set_visible(False)
++        _set_axis_visibility(self, "right", False)
++        _set_axis_visibility(ax, "right", True)
++        _set_axis_visibility(ax, ("left", "top", "bottom"), False)
+         return ax
+ 
+     def twiny(self, axes_class=None):
+@@ -171,9 +233,9 @@ class HostAxesBase:
+         will have ticks on the top.
+         """
+         ax = self._add_twin_axes(axes_class, sharey=self)
+-        self.axis["top"].set_visible(False)
+-        ax.axis["top"].set_visible(True)
+-        ax.axis["left", "right", "bottom"].set_visible(False)
++        _set_axis_visibility(self, "top", False)
++        _set_axis_visibility(ax, "top", True)
++        _set_axis_visibility(ax, ("left", "right", "bottom"), False)
+         return ax
+ 
+     def twin(self, aux_trans=None, axes_class=None):
+@@ -187,9 +249,9 @@ class HostAxesBase:
+             aux_trans = mtransforms.IdentityTransform()
+         ax = self._add_twin_axes(
+             axes_class, aux_transform=aux_trans, viewlim_mode="transform")
+-        self.axis["top", "right"].set_visible(False)
+-        ax.axis["top", "right"].set_visible(True)
+-        ax.axis["left", "bottom"].set_visible(False)
++        _set_axis_visibility(self, ("top", "right"), False)
++        _set_axis_visibility(ax, ("top", "right"), True)
++        _set_axis_visibility(ax, ("left", "bottom"), False)
+         return ax
+ 
+     def _add_twin_axes(self, axes_class, **kwargs):

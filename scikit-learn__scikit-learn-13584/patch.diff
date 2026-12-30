@@ -1,0 +1,50 @@
+diff --git a/sklearn/utils/_pprint.py b/sklearn/utils/_pprint.py
+index b8686dba5..d2fa926d6 100644
+--- a/sklearn/utils/_pprint.py
++++ b/sklearn/utils/_pprint.py
+@@ -66,12 +66,36 @@ BaseEstimator.__repr__ for pretty-printing estimators"""
+ from inspect import signature
+ import pprint
+ from collections import OrderedDict
++import numpy as np
+ 
+ from ..base import BaseEstimator
+ from .._config import get_config
+ from . import is_scalar_nan
+ 
+ 
++def _safe_values_equal(a, b):
++    """Safely compare two values that might be arrays.
++    
++    Returns True if the values are equal, False otherwise.
++    Handles the case where values might be numpy arrays.
++    """
++    try:
++        # First try direct comparison for non-array types
++        if a is b:
++            return True
++        
++        # Handle numpy arrays and other array-like objects
++        if hasattr(a, 'shape') or hasattr(b, 'shape'):
++            # Use numpy array_equal for array comparisons with NaN handling
++            return np.array_equal(a, b, equal_nan=True)
++        
++        # For scalar values, use regular comparison
++        return a == b
++    except (ValueError, TypeError):
++        # If comparison fails for any reason, consider them different
++        return False
++
++
+ class KeyValTuple(tuple):
+     """Dummy class for correctly rendering key-value tuples from dicts."""
+     def __repr__(self):
+@@ -95,7 +119,7 @@ def _changed_params(estimator):
+     init_params = signature(init_func).parameters
+     init_params = {name: param.default for name, param in init_params.items()}
+     for k, v in params.items():
+-        if (v != init_params[k] and
++        if (not _safe_values_equal(v, init_params[k]) and
+                 not (is_scalar_nan(init_params[k]) and is_scalar_nan(v))):
+             filtered_params[k] = v
+     return filtered_params

@@ -1,0 +1,42 @@
+diff --git a/sympy/parsing/sympy_parser.py b/sympy/parsing/sympy_parser.py
+index 0e3c8e4be7..90cb2bdac7 100644
+--- a/sympy/parsing/sympy_parser.py
++++ b/sympy/parsing/sympy_parser.py
+@@ -1031,6 +1031,9 @@ class EvaluateFalseTransformer(ast.NodeTransformer):
+         ast.BitAnd: 'And',
+         ast.BitXor: 'Not',
+     }
++    
++    # Functions whose arguments should be evaluated normally to preserve mathematical meaning
++    functions_with_normal_args = {'ceiling', 'floor', 'frac'}
+ 
+     def flatten(self, args, func):
+         result = []
+@@ -1047,6 +1050,27 @@ def flatten(self, args, func):
+                 result.append(arg)
+         return result
+ 
++    def visit_Call(self, node):
++        # Check if this is a function that should have its arguments evaluated normally
++        if (isinstance(node.func, ast.Name) and 
++            node.func.id in self.functions_with_normal_args):
++            # For these functions, don't apply evaluate=False to their arguments
++            # Instead, evaluate them normally to preserve mathematical meaning
++            new_args = []
++            for arg in node.args:
++                # Create a temporary transformer that doesn't apply evaluate=False
++                # We'll just visit the node without transformation for function arguments
++                new_args.append(arg)
++            
++            return ast.Call(
++                func=node.func,
++                args=new_args,
++                keywords=node.keywords
++            )
++        else:
++            # For other functions, apply the normal transformation
++            return self.generic_visit(node)
++
+     def visit_BinOp(self, node):
+         if node.op.__class__ in self.operators:
+             sympy_class = self.operators[node.op.__class__]

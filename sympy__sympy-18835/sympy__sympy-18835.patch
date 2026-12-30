@@ -1,0 +1,31 @@
+diff --git a/sympy/core/add.py b/sympy/core/add.py
+index 2ec4fff073..dfe41d305d 100644
+--- a/sympy/core/add.py
++++ b/sympy/core/add.py
+@@ -191,7 +191,25 @@ def flatten(cls, seq):
+                     # we know for sure the result will be nan
+                     return [S.NaN], [], None
+             else:
+-                terms[s] = c
++                # Check if s is mathematically equal to any existing key
++                # This handles cases where expressions are equal but have different hashes
++                # (e.g., after evalf where x**2.5 and x**(5/2) become different objects)
++                found_key = None
++                for existing_key in terms:
++                    # Check for specific case of Power expressions with equivalent exponents
++                    if (s.is_Pow and existing_key.is_Pow and 
++                        s.base == existing_key.base and
++                        s.exp == existing_key.exp):
++                        found_key = existing_key
++                        break
++                
++                if found_key is not None:
++                    terms[found_key] += c
++                    if terms[found_key] is S.NaN:
++                        # we know for sure the result will be nan
++                        return [S.NaN], [], None
++                else:
++                    terms[s] = c
+ 
+         # now let's construct new args:
+         # [2*x**2, x**3, 7*x**4, pi, ...]

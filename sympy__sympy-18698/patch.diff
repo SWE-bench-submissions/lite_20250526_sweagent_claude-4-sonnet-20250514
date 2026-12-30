@@ -1,0 +1,56 @@
+diff --git a/sympy/polys/polytools.py b/sympy/polys/polytools.py
+index c9e77a901f..ead62fa8ef 100644
+--- a/sympy/polys/polytools.py
++++ b/sympy/polys/polytools.py
+@@ -5874,8 +5874,41 @@ def sqf_part(f, *gens, **args):
+         return result
+ 
+ 
++def _combine_factors_by_multiplicity(factors, method):
++    """Combine factors with the same multiplicity for square-free factorization."""
++    if method != 'sqf':
++        return factors
++    
++    # Only combine factors with multiplicity > 1
++    # Group factors by their multiplicity
++    from collections import defaultdict
++    multiplicity_groups = defaultdict(list)
++    
++    for factor, multiplicity in factors:
++        multiplicity_groups[multiplicity].append(factor)
++    
++    # Combine factors with the same multiplicity only if multiplicity > 1
++    combined_factors = []
++    for multiplicity, factor_list in multiplicity_groups.items():
++        if len(factor_list) == 1 or multiplicity == 1:
++            # Don't combine factors with multiplicity 1, or single factors
++            for factor in factor_list:
++                combined_factors.append((factor, multiplicity))
++        else:
++            # Multiply all factors with the same multiplicity > 1
++            combined_factor = factor_list[0]
++            for factor in factor_list[1:]:
++                combined_factor = combined_factor * factor
++            combined_factors.append((combined_factor, multiplicity))
++    
++    return combined_factors
++
++
+ def _sorted_factors(factors, method):
+     """Sort a list of ``(expr, exp)`` pairs. """
++    # First combine factors with same multiplicity for sqf
++    factors = _combine_factors_by_multiplicity(factors, method)
++    
+     if method == 'sqf':
+         def key(obj):
+             poly, exp = obj
+@@ -5950,6 +5983,9 @@ def _symbolic_factor_list(expr, opt, method):
+ 
+                 factors.append((_factors_product(other), exp))
+ 
++    # Apply the same factor combination logic as in _sorted_factors
++    factors = _combine_factors_by_multiplicity(factors, method)
++    
+     return coeff, factors
+ 
+ 

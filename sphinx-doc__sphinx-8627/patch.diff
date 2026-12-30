@@ -1,0 +1,90 @@
+diff --git a/setup.py b/setup.py
+index 8d40de1a8..03f325278 100644
+--- a/setup.py
++++ b/setup.py
+@@ -15,22 +15,22 @@ if sys.version_info < (3, 5):
+     sys.exit(1)
+ 
+ install_requires = [
+-    'sphinxcontrib-applehelp',
+-    'sphinxcontrib-devhelp',
++    'sphinxcontrib-applehelp<=1.0.7',
++    'sphinxcontrib-devhelp<=1.0.5',
+     'sphinxcontrib-jsmath',
+-    'sphinxcontrib-htmlhelp',
+-    'sphinxcontrib-serializinghtml',
+-    'sphinxcontrib-qthelp',
+-    'Jinja2>=2.3',
++    'sphinxcontrib-htmlhelp<=2.0.4',
++    'sphinxcontrib-serializinghtml<=1.1.9',
++    'sphinxcontrib-qthelp<=1.0.6',
++    'Jinja2<3.0',
+     'Pygments>=2.0',
+     'docutils>=0.12',
+     'snowballstemmer>=1.1',
+     'babel>=1.3',
+-    'alabaster>=0.7,<0.8',
++    'alabaster>=0.7,<0.7.12',
+     'imagesize',
+     'requests>=2.5.0',
+     'setuptools',
+-    'packaging',
++    'packaging', 'markupsafe<=2.0.1',
+ ]
+ 
+ extras_require = {
+diff --git a/sphinx/util/typing.py b/sphinx/util/typing.py
+index 2d4f67bba..2a9683597 100644
+--- a/sphinx/util/typing.py
++++ b/sphinx/util/typing.py
+@@ -34,6 +34,14 @@ if False:
+     from typing import Type  # NOQA # for python3.5.1
+ 
+ 
++# Mapping of internal module classes to their public module equivalents
++# This handles cases where classes from internal C modules (like _struct, _pickle)
++# are exposed through public Python modules (like struct, pickle)
++_INTERNAL_MODULE_MAPPING = {
++    ('_struct', 'Struct'): 'struct.Struct',
++}
++
++
+ # An entry of Directive.option_spec
+ DirectiveOption = Callable[[str], Any]
+ 
+@@ -98,6 +106,11 @@ def restify(cls: Optional["Type"]) -> str:
+         return ':class:`%s`' % cls.__name__
+     elif cls.__module__ in ('__builtin__', 'builtins'):
+         return ':class:`%s`' % cls.__name__
++    elif (hasattr(cls, '__module__') and hasattr(cls, '__name__') and
++          (cls.__module__, cls.__name__) in _INTERNAL_MODULE_MAPPING):
++        # Handle internal module classes that should be documented as their public equivalents
++        public_name = _INTERNAL_MODULE_MAPPING[(cls.__module__, cls.__name__)]
++        return ':class:`%s`' % public_name
+     else:
+         if sys.version_info >= (3, 7):  # py37+
+             return _restify_py37(cls)
+@@ -303,6 +316,10 @@ def stringify(annotation: Any) -> str:
+     elif (getattr(annotation, '__module__', None) == 'builtins' and
+           hasattr(annotation, '__qualname__')):
+         return annotation.__qualname__
++    elif ((getattr(annotation, '__module__', None), getattr(annotation, '__name__', None)) 
++          in _INTERNAL_MODULE_MAPPING):
++        # Handle internal module classes that should be documented as their public equivalents
++        return _INTERNAL_MODULE_MAPPING[(annotation.__module__, annotation.__name__)]
+     elif annotation is Ellipsis:
+         return '...'
+ 
+diff --git a/tox.ini b/tox.ini
+index 21a0faec3..be1a9127e 100644
+--- a/tox.ini
++++ b/tox.ini
+@@ -28,7 +28,7 @@ setenv =
+     PYTHONWARNINGS = all,ignore::ImportWarning:importlib._bootstrap_external,ignore::DeprecationWarning:site,ignore::DeprecationWarning:distutils,ignore::DeprecationWarning:pip._vendor.packaging.version
+     PYTEST_ADDOPTS = {env:PYTEST_ADDOPTS:} --color yes
+ commands=
+-    python -X dev -m pytest --durations 25 {posargs}
++    python -X dev -m pytest -rA --durations 25 {posargs}
+ 
+ [testenv:flake8]
+ basepython = python3

@@ -1,0 +1,30 @@
+diff --git a/sympy/utilities/iterables.py b/sympy/utilities/iterables.py
+index d96e76263b..391511daed 100644
+--- a/sympy/utilities/iterables.py
++++ b/sympy/utilities/iterables.py
+@@ -2109,7 +2109,25 @@ def uniq(seq, result=None):
+     try:
+         seen = set()
+         result = result or []
++        
++        # Check if seq supports len() to detect modifications
++        try:
++            original_len = len(seq)
++            check_len = True
++        except TypeError:
++            check_len = False
++        
+         for i, s in enumerate(seq):
++            # Check if the sequence length has changed during iteration
++            if check_len:
++                try:
++                    current_len = len(seq)
++                    if current_len != original_len:
++                        raise RuntimeError("sequence changed size during iteration")
++                except TypeError:
++                    # If len() suddenly fails, we can't check anymore
++                    check_len = False
++            
+             if not (s in seen or seen.add(s)):
+                 yield s
+     except TypeError:

@@ -1,0 +1,109 @@
+diff --git a/sklearn/utils/multiclass.py b/sklearn/utils/multiclass.py
+index 5eaef2fde..c9127c7be 100644
+--- a/sklearn/utils/multiclass.py
++++ b/sklearn/utils/multiclass.py
+@@ -123,6 +123,87 @@ def _is_integral_float(y):
+     return y.dtype.kind == "f" and np.all(y.astype(int) == y)
+ 
+ 
++def _is_pandas_nullable_dtype_array(y):
++    """Check if y is a pandas array with nullable dtype converted to numpy object array.
++    
++    Pandas nullable dtypes (Int64, Float64, boolean) get converted to object arrays
++    when passed to np.asarray(), but they still contain numeric values that should
++    be treated as their underlying type for classification purposes.
++    
++    Returns
++    -------
++    is_nullable : bool
++        True if y appears to be a pandas nullable dtype array
++    converted_array : ndarray or None
++        If is_nullable is True, returns a converted numpy array with proper dtype.
++        If is_nullable is False, returns None.
++    """
++    if not hasattr(y, 'dtype') or y.dtype != object:
++        return False, None
++    
++    # Check if all non-null elements are of the same numeric type
++    if len(y) == 0:
++        return False, None
++    
++    # Get non-null elements (handle both None and pandas NA)
++    non_null_elements = []
++    has_na = False
++    try:
++        import pandas as pd
++        for x in y.flat:
++            if x is not None:
++                try:
++                    if pd.isna(x):
++                        has_na = True
++                    else:
++                        non_null_elements.append(x)
++                except (TypeError, ValueError):
++                    # If pd.isna fails, assume it's not NA
++                    non_null_elements.append(x)
++            else:
++                has_na = True
++    except ImportError:
++        # If pandas is not available, just check for None
++        for x in y.flat:
++            if x is None:
++                has_na = True
++            else:
++                non_null_elements.append(x)
++    
++    if len(non_null_elements) == 0:
++        return False, None
++    
++    # Check if all non-null elements are of the same numeric type
++    first_type = type(non_null_elements[0])
++    if first_type not in (int, float, bool, np.int64, np.float64, np.bool_):
++        return False, None
++    
++    is_numeric = all(isinstance(x, (int, float, bool, np.int64, np.float64, np.bool_)) 
++                     for x in non_null_elements)
++    
++    if not is_numeric:
++        return False, None
++    
++    # If we have NA values, we need to handle them
++    if has_na:
++        # For classification targets, we typically can't handle NA values
++        # But we can at least detect the pattern and let the user know
++        # For now, we'll return False to maintain existing behavior
++        return False, None
++    
++    # Convert to proper numpy array
++    if first_type in (bool, np.bool_):
++        converted = np.array(non_null_elements, dtype=bool)
++    elif first_type in (int, np.int64):
++        converted = np.array(non_null_elements, dtype=int)
++    elif first_type in (float, np.float64):
++        converted = np.array(non_null_elements, dtype=float)
++    else:
++        converted = np.array(non_null_elements)
++    
++    return True, converted
++
++
+ def is_multilabel(y):
+     """Check if ``y`` is in a multilabel format.
+ 
+@@ -341,8 +422,14 @@ def type_of_target(y, input_name=""):
+         # 2-D empty array: [[]]
+         return "unknown"
+     if not issparse(y) and y.dtype == object and not isinstance(y.flat[0], str):
+-        # [obj_1] and not ["label_1"]
+-        return "unknown"
++        # Check if this is a pandas nullable dtype array before returning "unknown"
++        is_nullable, converted_y = _is_pandas_nullable_dtype_array(y)
++        if is_nullable and converted_y is not None:
++            # Replace y with the converted array for further processing
++            y = converted_y
++        else:
++            # [obj_1] and not ["label_1"]
++            return "unknown"
+ 
+     # Check if multioutput
+     if y.ndim == 2 and y.shape[1] > 1:

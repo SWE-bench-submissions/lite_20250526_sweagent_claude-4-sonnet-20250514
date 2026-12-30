@@ -1,0 +1,70 @@
+diff --git a/sympy/concrete/summations.py b/sympy/concrete/summations.py
+index 372487664c..c4154dc8c8 100644
+--- a/sympy/concrete/summations.py
++++ b/sympy/concrete/summations.py
+@@ -876,6 +876,48 @@ def eval_sum(f, limits):
+     if definite and (dif < 100):
+         return eval_sum_direct(f, (i, a, b))
+     if isinstance(f, Piecewise):
++        # Check if any piece has a condition that exactly matches the summation range
++        from sympy.logic.boolalg import And
++        from sympy.core.relational import GreaterThan, LessThan
++        
++        for expr, cond in f.args:
++            if cond == True:
++                # This is the default case, skip it for now
++                continue
++            
++            # Check if condition is of the form (a <= i) & (i <= b) where a, b match our limits
++            if isinstance(cond, And) and len(cond.args) == 2:
++                cond1, cond2 = cond.args
++                
++                # Try both orders: (a <= i) & (i <= b) or (i >= a) & (i <= b)
++                if (isinstance(cond1, (GreaterThan, LessThan)) and 
++                    isinstance(cond2, (GreaterThan, LessThan))):
++                    
++                    # Extract the variable and bounds from the conditions
++                    var1, bound1 = None, None
++                    var2, bound2 = None, None
++                    
++                    if isinstance(cond1, GreaterThan):  # i >= a
++                        if cond1.lhs == i:
++                            var1, bound1 = i, cond1.rhs
++                    elif isinstance(cond1, LessThan):  # a <= i
++                        if cond1.rhs == i:
++                            var1, bound1 = i, cond1.lhs
++                    
++                    if isinstance(cond2, LessThan):  # i <= b
++                        if cond2.lhs == i:
++                            var2, bound2 = i, cond2.rhs
++                    elif isinstance(cond2, GreaterThan):  # b >= i
++                        if cond2.rhs == i:
++                            var2, bound2 = i, cond2.lhs
++                    
++                    # Check if the bounds match our summation limits
++                    if (var1 == i and var2 == i and 
++                        bound1 == a and bound2 == b):
++                        # The condition exactly matches the summation range
++                        # So we can sum the expression directly
++                        return eval_sum(expr, limits)
++        
+         return None
+     # Try to do it symbolically. Even when the number of terms is known,
+     # this can save time when b-a is big.
+diff --git a/sympy/matrices/expressions/matexpr.py b/sympy/matrices/expressions/matexpr.py
+index b4d759836e..cd6770d69b 100644
+--- a/sympy/matrices/expressions/matexpr.py
++++ b/sympy/matrices/expressions/matexpr.py
+@@ -476,10 +476,8 @@ def conjugate(self):
+         return self
+ 
+     def _entry(self, i, j):
+-        if i == j:
+-            return S.One
+-        else:
+-            return S.Zero
++        from sympy import KroneckerDelta
++        return KroneckerDelta(i, j)
+ 
+     def _eval_determinant(self):
+         return S.One

@@ -1,0 +1,47 @@
+diff --git a/sympy/physics/units/util.py b/sympy/physics/units/util.py
+index b03ed4cd88..fba5e47982 100644
+--- a/sympy/physics/units/util.py
++++ b/sympy/physics/units/util.py
+@@ -30,6 +30,42 @@ def _get_conversion_matrix_for_expr(expr, target_units, unit_system):
+     camat = Matrix([[dimension_system.get_dimensional_dependencies(i, mark_dimensionless=True).get(j, 0) for i in target_dims] for j in canon_dim_units])
+     exprmat = Matrix([dim_dependencies.get(k, 0) for k in canon_dim_units])
+ 
++    # Check if the system has an exact solution
++    # If we're converting to a single target unit, the dimensions must match exactly
++    # However, we need to allow conversions where the target unit can be raised to a power
++    # to match the expression's dimensions (e.g., u2 -> u**2)
++    if len(target_units) == 1:
++        # For a single target unit, check if the dimensions are exactly compatible
++        target_dependencies = dimension_system.get_dimensional_dependencies(target_dims[0], mark_dimensionless=True)
++        if dim_dependencies != target_dependencies:
++            # Check if the system has an exact rational solution
++            try:
++                # The system is: camat * x = exprmat, where x is the exponent vector
++                # For a single target unit, camat is a column vector and x is a scalar
++                # We need to check if there exists a rational number x such that camat * x = exprmat
++                if camat.cols == 1:  # Single target unit
++                    # Check if all ratios exprmat[i]/camat[i] are equal (and rational)
++                    ratios = []
++                    for i in range(camat.rows):
++                        if camat[i, 0] == 0:
++                            if exprmat[i] != 0:
++                                return None  # Inconsistent system
++                        else:
++                            ratio = exprmat[i] / camat[i, 0]
++                            if not ratio.is_rational:
++                                return None  # Non-rational solution
++                            ratios.append(ratio)
++                    
++                    # Check if all non-zero ratios are equal
++                    if ratios and all(r == ratios[0] for r in ratios):
++                        pass  # Allow the conversion
++                    else:
++                        return None  # Inconsistent system
++                else:
++                    return None  # Multiple target units case, shouldn't happen here
++            except:
++                return None
++
+     res_exponents = camat.solve_least_squares(exprmat, method=None)
+     return res_exponents
+ 

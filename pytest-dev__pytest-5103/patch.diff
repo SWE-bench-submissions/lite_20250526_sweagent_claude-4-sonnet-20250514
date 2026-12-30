@@ -1,0 +1,170 @@
+diff --git a/src/_pytest/assertion/rewrite.py b/src/_pytest/assertion/rewrite.py
+index 2903b8995..0afa9491b 100644
+--- a/src/_pytest/assertion/rewrite.py
++++ b/src/_pytest/assertion/rewrite.py
+@@ -964,10 +964,151 @@ warn_explicit(
+         res = self.assign(ast.BinOp(left_expr, binop.op, right_expr))
+         return res, explanation
+ 
++    def _is_all_or_any_call(self, call):
++        """Check if this is a call to all() or any() builtin functions."""
++        if isinstance(call.func, ast.Name) and call.func.id in ("all", "any"):
++            return call.func.id
++        elif (isinstance(call.func, ast.Attribute) and 
++              isinstance(call.func.value, ast.Name) and
++              call.func.value.id == "@py_builtins" and
++              call.func.attr in ("all", "any")):
++            return call.func.attr
++        return None
++
++    def _unroll_all_any(self, call, func_name):
++        """Unroll all() or any() calls to provide better error messages."""
++        if len(call.args) != 1:
++            # all() and any() should have exactly one argument
++            return None
++            
++        arg = call.args[0]
++        
++        # Handle generator expressions and list/tuple comprehensions
++        if isinstance(arg, (ast.GeneratorExp, ast.ListComp, ast.SetComp)):
++            # Extract the element expression and generators
++            element = arg.elt
++            generators = arg.generators
++            
++            if len(generators) != 1:
++                # For simplicity, only handle single generator for now
++                return None
++                
++            generator = generators[0]
++            target = generator.target
++            iter_expr = generator.iter
++            
++            # Visit the iterable expression
++            iter_res, iter_expl = self.visit(iter_expr)
++            
++            # Create a unique variable name for the loop target to avoid conflicts
++            loop_var = self.variable()
++            
++            # Create the loop body
++            loop_body = []
++            
++            # Substitute the original target with our new variable in the element expression
++            element_with_new_var = self._substitute_target_in_expr(element, target, ast.Name(loop_var, ast.Load()))
++            
++            if func_name == "all":
++                # For all(), create: assert element_expression
++                # This will be processed by the normal assertion rewriter and provide good error messages
++                assert_stmt = ast.Assert(element_with_new_var, None)
++                # Copy line number information from the original call
++                assert_stmt.lineno = getattr(call, 'lineno', 1)
++                assert_stmt.col_offset = getattr(call, 'col_offset', 0)
++                
++                # Process this assertion with the assertion rewriter to get proper error messages
++                # Save current state
++                saved_statements = self.statements
++                saved_variables = self.variables[:]
++                saved_on_failure = self.on_failure
++                saved_stack = self.stack[:]
++                saved_explanation_specifiers = self.explanation_specifiers
++                
++                # Create a new context for processing the assertion
++                self.statements = []
++                self.on_failure = []
++                self.stack = []
++                self.explanation_specifiers = {}
++                
++                # Process the assertion
++                processed_assert = self.visit_Assert(assert_stmt)
++                
++                # Get the processed statements
++                assert_statements = self.statements
++                
++                # Restore the original context
++                self.statements = saved_statements
++                self.variables = saved_variables
++                self.on_failure = saved_on_failure
++                self.stack = saved_stack
++                self.explanation_specifiers = saved_explanation_specifiers
++                
++                # Add the processed assertion statements to the loop body
++                loop_body.extend(assert_statements)
++            else:  # func_name == "any"
++                # For any(), we need to track if we found a True element
++                # Create a variable to track if we found a match
++                found_var = self.variable()
++                
++                # Initialize found_var to False
++                self.statements.append(ast.Assign([ast.Name(found_var, ast.Store())], _NameConstant(False)))
++                
++                # For any(), create: if element_expression: found = True; break
++                condition = element_with_new_var
++                set_found = ast.Assign([ast.Name(found_var, ast.Store())], _NameConstant(True))
++                break_stmt = ast.Break()
++                loop_body.append(ast.If(condition, [set_found, break_stmt], []))
++            
++            # Create the for loop
++            for_loop = ast.For(
++                target=ast.Name(loop_var, ast.Store()),
++                iter=iter_res,
++                body=loop_body,
++                orelse=[]
++            )
++            
++            # Add the for loop to statements
++            self.statements.append(for_loop)
++            
++            if func_name == "all":
++                # For all(), if we get through the loop without asserting, it means all were True
++                # Return True (this will be the result of the assert)
++                return _NameConstant(True), f"all(...)"
++            else:  # func_name == "any"
++                # For any(), return the found variable
++                # If found is True, the assertion will pass
++                # If found is False, the assertion will fail
++                return ast.Name(found_var, ast.Load()), f"any(...)"
++            
++        return None
++    
++    def _substitute_target_in_expr(self, expr, old_target, new_target):
++        """Substitute target variable in expression for unrolling."""
++        # This is a simplified substitution - for a full implementation,
++        # we'd need a more sophisticated AST transformer
++        class TargetSubstituter(ast.NodeTransformer):
++            def visit_Name(self, node):
++                if isinstance(old_target, ast.Name) and node.id == old_target.id:
++                    if isinstance(new_target, ast.Name):
++                        return ast.Name(new_target.id, node.ctx)
++                    else:
++                        return new_target
++                return node
++        
++        return TargetSubstituter().visit(expr)
++
+     def visit_Call_35(self, call):
+         """
+         visit `ast.Call` nodes on Python3.5 and after
+         """
++        # Check if this is a call to all() or any() that we can unroll
++        func_name = self._is_all_or_any_call(call)
++        if func_name:
++            unrolled = self._unroll_all_any(call, func_name)
++            if unrolled:
++                return unrolled
++        
+         new_func, func_expl = self.visit(call.func)
+         arg_expls = []
+         new_args = []
+@@ -1001,6 +1142,13 @@ warn_explicit(
+         """
+         visit `ast.Call nodes on 3.4 and below`
+         """
++        # Check if this is a call to all() or any() that we can unroll
++        func_name = self._is_all_or_any_call(call)
++        if func_name:
++            unrolled = self._unroll_all_any(call, func_name)
++            if unrolled:
++                return unrolled
++        
+         new_func, func_expl = self.visit(call.func)
+         arg_expls = []
+         new_args = []

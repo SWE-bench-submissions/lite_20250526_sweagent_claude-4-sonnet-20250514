@@ -1,0 +1,37 @@
+diff --git a/sympy/printing/pretty/pretty.py b/sympy/printing/pretty/pretty.py
+index 09e2b00735..06c344b0d1 100644
+--- a/sympy/printing/pretty/pretty.py
++++ b/sympy/printing/pretty/pretty.py
+@@ -2246,6 +2246,32 @@ def _print_BaseVectorField(self, field):
+         s = U('PARTIAL DIFFERENTIAL') + '_' + field._coord_sys._names[field._index]
+         return self._print(pretty_symbol(s))
+ 
++    def _print_BaseVector(self, vect):
++        return prettyForm(vect._pretty_form)
++
++    def _print_VectorMul(self, expr):
++        from sympy.vector.vector import VectorMul
++        # Print coefficient in parentheses followed by the base vector
++        coeff = expr._measure_number
++        base_vector = expr._base_instance
++        
++        # Print the coefficient
++        coeff_pform = self._print(coeff)
++        
++        # Always add parentheses around the coefficient (as per the expected format)
++        coeff_pform = prettyForm(*coeff_pform.parens())
++        
++        # Print the base vector
++        base_pform = self._print(base_vector)
++        
++        # Combine them with a space
++        return prettyForm(*coeff_pform.right(' ', base_pform))
++
++
++
++    def _print_VectorZero(self, expr):
++        return self._print(pretty_symbol('0'))
++
+     def _print_Differential(self, diff):
+         field = diff._form_field
+         if hasattr(field, '_coord_sys'):

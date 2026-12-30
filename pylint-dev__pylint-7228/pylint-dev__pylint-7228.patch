@@ -1,0 +1,83 @@
+diff --git a/sympy/geometry/point.py b/sympy/geometry/point.py
+index 7c978c47be..f5120d99c2 100644
+--- a/sympy/geometry/point.py
++++ b/sympy/geometry/point.py
+@@ -32,6 +32,7 @@
+ from sympy.core.numbers import Float
+ from sympy.core.evaluate import global_evaluate
+ from sympy.core.add import Add
++from sympy.core.mul import Mul
+ from sympy.utilities.iterables import uniq
+ from sympy.utilities.misc import filldedent, func_name, Undecidable
+ 
+@@ -213,6 +214,26 @@ def __add__(self, other):
+         sympy.geometry.point.Point.translate
+ 
+         """
++        # Handle the case where other is a Mul object containing a Point
++        # This happens when we have expressions like 2.0 * Point(1, 1)
++        if isinstance(other, Mul):
++            # Check if the Mul contains exactly one Point and other factors are scalars
++            point_args = [arg for arg in other.args if isinstance(arg, Point)]
++            scalar_args = [arg for arg in other.args if not isinstance(arg, Point)]
++            
++            if len(point_args) == 1:
++                # We have exactly one Point in the multiplication
++                point = point_args[0]
++                scalar = Mul(*scalar_args) if scalar_args else S.One
++                # Convert to a scaled point
++                scaled_point = point * scalar
++                try:
++                    s, o = Point._normalize_dimension(self, scaled_point)
++                    coords = [simplify(a + b) for a, b in zip(s, o)]
++                    return Point(coords, evaluate=False)
++                except TypeError:
++                    pass  # Fall through to the original error handling
++        
+         try:
+             s, o = Point._normalize_dimension(self, Point(other, evaluate=False))
+         except TypeError:
+@@ -278,6 +299,43 @@ def __mul__(self, factor):
+         coords = [simplify(x*factor) for x in self.args]
+         return Point(coords, evaluate=False)
+ 
++    def __rmul__(self, factor):
++        """Multiply point's coordinates by a factor.
++
++        This method handles right multiplication (factor * point).
++        Since multiplication is commutative for scalars and points,
++        this method does the same as __mul__.
++
++        Notes
++        =====
++
++        >>> from sympy.geometry.point import Point
++
++        This allows both point * factor and factor * point:
++
++        >>> Point(1, 2) * 3
++        Point2D(3, 6)
++        >>> 3 * Point(1, 2)
++        Point2D(3, 6)
++
++        See Also
++        ========
++
++        sympy.geometry.point.Point.__mul__
++        sympy.geometry.point.Point.scale
++        """
++        return self.__mul__(factor)
++
++    def as_coeff_Mul(self, rational=False):
++        """Efficiently extract the coefficient of a product.
++        
++        For a Point, this returns (S.One, self) indicating that
++        the coefficient is 1 and the rest is the Point itself.
++        This method is needed for compatibility with SymPy's
++        multiplication system.
++        """
++        return S.One, self
++
+     def __neg__(self):
+         """Negate the point."""
+         coords = [-x for x in self.args]

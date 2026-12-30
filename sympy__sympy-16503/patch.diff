@@ -1,0 +1,81 @@
+diff --git a/sympy/printing/pretty/pretty.py b/sympy/printing/pretty/pretty.py
+index 7a3de33522..7f59cb2876 100644
+--- a/sympy/printing/pretty/pretty.py
++++ b/sympy/printing/pretty/pretty.py
+@@ -56,8 +56,8 @@ def __init__(self, settings=None):
+ 
+     @property
+     def _use_unicode(self):
+-        if self._settings['use_unicode']:
+-            return True
++        if self._settings['use_unicode'] is not None:
++            return self._settings['use_unicode']
+         else:
+             return pretty_use_unicode()
+ 
+@@ -152,7 +152,12 @@ def _print_Laplacian(self, e):
+     def _print_Atom(self, e):
+         try:
+             # print atoms like Exp1 or Pi
+-            return prettyForm(pretty_atom(e.__class__.__name__, printer=self))
++            if not self._use_unicode and e.__class__.__name__ == 'Infinity':
++                return prettyForm('oo')
++            elif not self._use_unicode and e.__class__.__name__ == 'NegativeInfinity':
++                return prettyForm('-oo')
++            else:
++                return prettyForm(pretty_atom(e.__class__.__name__, printer=self))
+         except KeyError:
+             return self.emptyPrinter(e)
+ 
+@@ -496,6 +501,7 @@ def _print_Product(self, expr):
+         first = True
+         max_upper = 0
+         sign_height = 0
++        original_function_baseline = pretty_func.baseline
+ 
+         for lim in expr.limits:
+             width = (func_height + 2) * 5 // 3 - 2
+@@ -519,6 +525,7 @@ def _print_Product(self, expr):
+ 
+             if first:
+                 pretty_func.baseline = 0
++                adjusted_function_baseline = pretty_func.baseline
+                 first = False
+ 
+             height = pretty_sign.height()
+@@ -528,7 +535,8 @@ def _print_Product(self, expr):
+ 
+             pretty_func = prettyForm(*pretty_sign.right(pretty_func))
+ 
+-        pretty_func.baseline = max_upper + sign_height//2
++        # Set baseline to where the function actually appears for proper alignment
++        pretty_func.baseline = pretty_func.baseline + (original_function_baseline - adjusted_function_baseline)
+         pretty_func.binding = prettyForm.MUL
+         return pretty_func
+ 
+@@ -590,6 +598,7 @@ def adjust(s, wid=None, how='<^>'):
+         first = True
+         max_upper = 0
+         sign_height = 0
++        original_function_baseline = prettyF.baseline
+ 
+         for lim in expr.limits:
+             if len(lim) == 3:
+@@ -620,6 +629,7 @@ def adjust(s, wid=None, how='<^>'):
+                 # change F baseline so it centers on the sign
+                 prettyF.baseline -= d - (prettyF.height()//2 -
+                                          prettyF.baseline) - adjustment
++                adjusted_function_baseline = prettyF.baseline
+                 first = False
+ 
+             # put padding to the right
+@@ -629,7 +639,8 @@ def adjust(s, wid=None, how='<^>'):
+             # put the present prettyF to the right
+             prettyF = prettyForm(*prettySign.right(prettyF))
+ 
+-        prettyF.baseline = max_upper + sign_height//2
++        # Set baseline to where the function actually appears for proper alignment
++        prettyF.baseline = prettyF.baseline + (original_function_baseline - adjusted_function_baseline)
+         prettyF.binding = prettyForm.MUL
+         return prettyF
+ 

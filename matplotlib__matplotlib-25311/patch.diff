@@ -1,0 +1,151 @@
+diff --git a/lib/matplotlib/offsetbox.py b/lib/matplotlib/offsetbox.py
+index 1dee8a23d9..cbeeb35df7 100644
+--- a/lib/matplotlib/offsetbox.py
++++ b/lib/matplotlib/offsetbox.py
+@@ -1516,6 +1516,7 @@ class DraggableBase:
+ 
+     def on_motion(self, evt):
+         if self._check_still_parented() and self.got_artist:
++            self._ensure_canvas_connection()
+             dx = evt.x - self.mouse_x
+             dy = evt.y - self.mouse_y
+             self.update_offset(dx, dy)
+@@ -1529,6 +1530,7 @@ class DraggableBase:
+ 
+     def on_pick(self, evt):
+         if self._check_still_parented() and evt.artist == self.ref_artist:
++            self._ensure_canvas_connection()
+             self.mouse_x = evt.mouseevent.x
+             self.mouse_y = evt.mouseevent.y
+             self.got_artist = True
+@@ -1546,6 +1548,7 @@ class DraggableBase:
+ 
+     def on_release(self, event):
+         if self._check_still_parented() and self.got_artist:
++            self._ensure_canvas_connection()
+             self.finalize_offset()
+             self.got_artist = False
+             self.canvas.mpl_disconnect(self._c1)
+@@ -1562,14 +1565,16 @@ class DraggableBase:
+ 
+     def disconnect(self):
+         """Disconnect the callbacks."""
+-        for cid in self.cids:
+-            self.canvas.mpl_disconnect(cid)
+-        try:
+-            c1 = self._c1
+-        except AttributeError:
+-            pass
+-        else:
+-            self.canvas.mpl_disconnect(c1)
++        self._ensure_canvas_connection()
++        if self.canvas is not None:
++            for cid in self.cids:
++                self.canvas.mpl_disconnect(cid)
++            try:
++                c1 = self._c1
++            except AttributeError:
++                pass
++            else:
++                self.canvas.mpl_disconnect(c1)
+ 
+     def save_offset(self):
+         pass
+@@ -1580,6 +1585,46 @@ class DraggableBase:
+     def finalize_offset(self):
+         pass
+ 
++    def __getstate__(self):
++        # Don't pickle the canvas directly as it may not be picklable
++        # (e.g., Qt backends). We'll reconstruct it from ref_artist.
++        state = self.__dict__.copy()
++        # Remove the unpicklable canvas reference
++        state.pop('canvas', None)
++        return state
++
++    def __setstate__(self, state):
++        self.__dict__.update(state)
++        # During unpickling, the ref_artist might not be fully restored yet,
++        # so we set canvas to None and let _ensure_canvas_connection() handle
++        # the reconnection when needed
++        self.canvas = None
++        # Reset cids to empty list so they can be reconnected later
++        self.cids = []
++
++    def _ensure_canvas_connection(self):
++        """Ensure canvas is connected. Called lazily when canvas is needed."""
++        if (self.canvas is None and 
++            hasattr(self, 'ref_artist') and 
++            hasattr(self.ref_artist, 'figure') and 
++            self.ref_artist.figure is not None and
++            hasattr(self.ref_artist.figure, 'canvas') and
++            self.ref_artist.figure.canvas is not None):
++            
++            self.canvas = self.ref_artist.figure.canvas
++            # Reconnect the callbacks if the canvas exists
++            if (hasattr(self, '_use_blit') and self.canvas is not None and 
++                hasattr(self.canvas, 'supports_blit')):
++                self._use_blit = self._use_blit and self.canvas.supports_blit
++            # Reconnect the event callbacks
++            if not self.cids:
++                self.cids = [
++                    self.canvas.callbacks._connect_picklable(
++                        'pick_event', self.on_pick),
++                    self.canvas.callbacks._connect_picklable(
++                        'button_release_event', self.on_release),
++                ]
++
+ 
+ class DraggableOffsetBox(DraggableBase):
+     def __init__(self, ref_artist, offsetbox, use_blit=False):
+diff --git a/lib/matplotlib/tests/test_pickle.py b/lib/matplotlib/tests/test_pickle.py
+index ec6bdcc2fe..d80d4205ab 100644
+--- a/lib/matplotlib/tests/test_pickle.py
++++ b/lib/matplotlib/tests/test_pickle.py
+@@ -282,3 +282,46 @@ def test_dynamic_norm():
+ def test_vertexselector():
+     line, = plt.plot([0, 1], picker=True)
+     pickle.loads(pickle.dumps(VertexSelector(line)))
++
++
++def test_draggable_legend():
++    """Test that draggable legends can be pickled and unpickled."""
++    fig = plt.figure()
++    ax = fig.add_subplot(111)
++    ax.plot([0, 1, 2], [0, 1, 2], label="test")
++    
++    # Test draggable legend
++    leg = ax.legend()
++    leg.set_draggable(True)
++    
++    # Pickle and unpickle
++    pickled_data = pickle.dumps(fig)
++    unpickled_fig = pickle.loads(pickled_data)
++    
++    # Check that draggable state is preserved
++    unpickled_leg = unpickled_fig.axes[0].get_legend()
++    assert unpickled_leg.get_draggable() == True
++    
++    # Test that we can still modify draggable state after unpickling
++    unpickled_leg.set_draggable(False)
++    assert unpickled_leg.get_draggable() == False
++
++
++def test_draggable_annotation():
++    """Test that draggable annotations can be pickled and unpickled."""
++    from matplotlib.offsetbox import DraggableAnnotation
++    
++    fig = plt.figure()
++    ax = fig.add_subplot(111)
++    ax.plot([0, 1, 2], [0, 1, 2])
++    
++    # Create a draggable annotation
++    ann = ax.annotate('Test', xy=(1, 1), xytext=(0.5, 1.5))
++    draggable_ann = DraggableAnnotation(ann)
++    
++    # Pickle and unpickle
++    pickled_data = pickle.dumps(fig)
++    unpickled_fig = pickle.loads(pickled_data)
++    
++    # Just check that it doesn't crash - the draggable annotation
++    # should be reconstructed properly

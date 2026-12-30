@@ -1,0 +1,85 @@
+diff --git a/src/flask/cli.py b/src/flask/cli.py
+index 37a15ff2..6852cc62 100644
+--- a/src/flask/cli.py
++++ b/src/flask/cli.py
+@@ -985,11 +985,22 @@ def shell_command() -> None:
+     code.interact(banner=banner, local=ctx)
+ 
+ 
++def _get_domain_for_rule(rule, server_name):
++    """Construct the full domain for a rule based on its subdomain and server_name."""
++    if not server_name:
++        return ""
++    
++    if rule.subdomain:
++        return f"{rule.subdomain}.{server_name}"
++    else:
++        return server_name
++
++
+ @click.command("routes", short_help="Show the routes for the app.")
+ @click.option(
+     "--sort",
+     "-s",
+-    type=click.Choice(("endpoint", "methods", "rule", "match")),
++    type=click.Choice(("endpoint", "methods", "rule", "match", "domain")),
+     default="endpoint",
+     help=(
+         'Method to sort routes by. "match" is the order that Flask will match '
+@@ -1007,31 +1018,51 @@ def routes_command(sort: str, all_methods: bool) -> None:
+         return
+ 
+     ignored_methods = set(() if all_methods else ("HEAD", "OPTIONS"))
++    server_name = current_app.config.get("SERVER_NAME")
++
++    # Generate domain information for each rule
++    rule_domains = [_get_domain_for_rule(rule, server_name) for rule in rules]
+ 
+     if sort in ("endpoint", "rule"):
+         rules = sorted(rules, key=attrgetter(sort))
++        rule_domains = [_get_domain_for_rule(rule, server_name) for rule in rules]
+     elif sort == "methods":
+-        rules = sorted(rules, key=lambda rule: sorted(rule.methods))  # type: ignore
++        sorted_rules_with_domains = sorted(
++            zip(rules, rule_domains), 
++            key=lambda x: sorted(x[0].methods)  # type: ignore
++        )
++        rules, rule_domains = zip(*sorted_rules_with_domains)
++        rules = list(rules)
++        rule_domains = list(rule_domains)
++    elif sort == "domain":
++        sorted_rules_with_domains = sorted(
++            zip(rules, rule_domains), 
++            key=lambda x: x[1]  # Sort by domain
++        )
++        rules, rule_domains = zip(*sorted_rules_with_domains)
++        rules = list(rules)
++        rule_domains = list(rule_domains)
+ 
+     rule_methods = [
+         ", ".join(sorted(rule.methods - ignored_methods))  # type: ignore
+         for rule in rules
+     ]
+ 
+-    headers = ("Endpoint", "Methods", "Rule")
++    headers = ("Domain", "Endpoint", "Methods", "Rule")
+     widths = (
++        max(len(domain) for domain in rule_domains) if rule_domains else 0,
+         max(len(rule.endpoint) for rule in rules),
+         max(len(methods) for methods in rule_methods),
+         max(len(rule.rule) for rule in rules),
+     )
+     widths = [max(len(h), w) for h, w in zip(headers, widths)]
+-    row = "{{0:<{0}}}  {{1:<{1}}}  {{2:<{2}}}".format(*widths)
++    row = "{{0:<{0}}}  {{1:<{1}}}  {{2:<{2}}}  {{3:<{3}}}".format(*widths)
+ 
+     click.echo(row.format(*headers).strip())
+     click.echo(row.format(*("-" * width for width in widths)))
+ 
+-    for rule, methods in zip(rules, rule_methods):
+-        click.echo(row.format(rule.endpoint, methods, rule.rule).rstrip())
++    for rule, domain, methods in zip(rules, rule_domains, rule_methods):
++        click.echo(row.format(domain, rule.endpoint, methods, rule.rule).rstrip())
+ 
+ 
+ cli = FlaskGroup(

@@ -1,0 +1,14 @@
+diff --git a/sympy/core/mul.py b/sympy/core/mul.py
+index 4f01eeedbd..96fd4e6e8e 100644
+--- a/sympy/core/mul.py
++++ b/sympy/core/mul.py
+@@ -423,6 +423,9 @@ def _gather(c_powers):
+             changed = False
+             for b, e in c_powers:
+                 if e.is_zero:
++                    # Check if base contains infinity - if so, b^0 is indeterminate
++                    if b.has(S.ComplexInfinity) or b.has(S.Infinity) or b.has(S.NegativeInfinity):
++                        return [S.NaN], [], None
+                     continue
+                 if e is S.One:
+                     if b.is_Number:

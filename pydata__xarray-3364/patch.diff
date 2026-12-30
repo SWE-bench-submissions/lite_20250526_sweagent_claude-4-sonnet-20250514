@@ -1,0 +1,282 @@
+diff --git a/xarray/core/concat.py b/xarray/core/concat.py
+index ecae2566..f1799c7f 100644
+--- a/xarray/core/concat.py
++++ b/xarray/core/concat.py
+@@ -1,3 +1,4 @@
++import numpy as np
+ import pandas as pd
+ 
+ from . import dtypes, utils
+@@ -16,6 +17,7 @@ def concat(
+     positions=None,
+     fill_value=dtypes.NA,
+     join="outer",
++    join_vars="exact",
+ ):
+     """Concatenate xarray objects along a new or existing dimension.
+ 
+@@ -90,6 +92,16 @@ def concat(
+         - 'override': if indexes are of same size, rewrite indexes to be
+           those of the first object with that dimension. Indexes for the same
+           dimension must have the same size in all objects.
++    join_vars : {'outer', 'inner', 'left', 'exact'}, optional
++        String indicating how to combine data variables and coordinates that
++        are not present in all datasets.
++
++        - 'outer': include all variables from all datasets, fill missing values
++          with NaN (similar to pandas.concat)
++        - 'inner': only include variables present in all datasets
++        - 'left': only include variables from the first dataset
++        - 'exact': raise `ValueError` if variables are not present in all
++          datasets (default, maintains backward compatibility)
+ 
+     indexers, mode, concat_over : deprecated
+ 
+@@ -118,6 +130,12 @@ def concat(
+             "compat=%r invalid: must be 'broadcast_equals', 'equals', 'identical', 'no_conflicts' or 'override'"
+             % compat
+         )
++    
++    valid_join_vars = ["outer", "inner", "left", "exact"]
++    if join_vars not in valid_join_vars:
++        raise ValueError(
++            "join_vars=%r invalid: must be one of %s" % (join_vars, valid_join_vars)
++        )
+ 
+     if isinstance(first_obj, DataArray):
+         f = _dataarray_concat
+@@ -128,7 +146,7 @@ def concat(
+             "can only concatenate xarray Dataset and DataArray "
+             "objects, got %s" % type(first_obj)
+         )
+-    return f(objs, dim, data_vars, coords, compat, positions, fill_value, join)
++    return f(objs, dim, data_vars, coords, compat, positions, fill_value, join, join_vars)
+ 
+ 
+ def _calc_concat_dim_coord(dim):
+@@ -269,6 +287,7 @@ def _dataset_concat(
+     positions,
+     fill_value=dtypes.NA,
+     join="outer",
++    join_vars="exact",
+ ):
+     """
+     Concatenate a sequence of datasets along a new or existing dimension
+@@ -307,6 +326,21 @@ def _dataset_concat(
+     # determine which variables to merge, and then merge them according to compat
+     variables_to_merge = (coord_names | data_names) - concat_over - dim_names
+ 
++    # Handle different join_vars strategies
++    if join_vars == "inner":
++        # Only include variables present in all datasets
++        all_vars = set.intersection(*[set(ds.variables) for ds in datasets])
++        variables_to_merge = variables_to_merge & all_vars
++    elif join_vars == "left":
++        # Only include variables from the first dataset
++        variables_to_merge = variables_to_merge & set(datasets[0].variables)
++    elif join_vars == "outer":
++        # Include all variables from all datasets (already the case)
++        pass
++    elif join_vars == "exact":
++        # Current behavior - raise error if variables don't match
++        pass
++
+     result_vars = {}
+     if variables_to_merge:
+         to_merge = {var: [] for var in variables_to_merge}
+@@ -314,18 +348,43 @@ def _dataset_concat(
+         for ds in datasets:
+             absent_merge_vars = variables_to_merge - set(ds.variables)
+             if absent_merge_vars:
+-                raise ValueError(
+-                    "variables %r are present in some datasets but not others. "
+-                    % absent_merge_vars
+-                )
++                if join_vars == "exact":
++                    raise ValueError(
++                        "variables %r are present in some datasets but not others. "
++                        % absent_merge_vars
++                    )
++                # For other join_vars modes, we'll handle missing variables below
+ 
+             for var in variables_to_merge:
+-                to_merge[var].append(ds.variables[var])
++                if var in ds.variables:
++                    to_merge[var].append(ds.variables[var])
++                elif join_vars == "outer":
++                    # Create a variable filled with NaN for missing variables
++                    # We need to determine the shape from other datasets
++                    template_var = None
++                    for other_ds in datasets:
++                        if var in other_ds.variables:
++                            template_var = other_ds.variables[var]
++                            break
++                    if template_var is not None:
++                        # Create a variable with the same dims and dtype but filled with NaN
++                        shape = tuple(ds.dims.get(d, template_var.sizes[d]) for d in template_var.dims)
++                        if np.issubdtype(template_var.dtype, np.floating):
++                            data = np.full(shape, np.nan, dtype=template_var.dtype)
++                        elif np.issubdtype(template_var.dtype, np.integer):
++                            # For integer types, we need to use a float type to represent NaN
++                            data = np.full(shape, np.nan, dtype=np.float64)
++                        else:
++                            # For other types, use None or appropriate fill value
++                            data = np.full(shape, None, dtype=object)
++                        missing_var = Variable(template_var.dims, data, template_var.attrs)
++                        to_merge[var].append(missing_var)
+ 
+         for var in variables_to_merge:
+-            result_vars[var] = unique_variable(
+-                var, to_merge[var], compat=compat, equals=equals.get(var, None)
+-            )
++            if var in to_merge and to_merge[var]:  # Only process if we have data for this variable
++                result_vars[var] = unique_variable(
++                    var, to_merge[var], compat=compat, equals=equals.get(var, None)
++                )
+     else:
+         result_vars = {}
+     result_vars.update(dim_coords)
+@@ -356,17 +415,122 @@ def _dataset_concat(
+ 
+     # stack up each variable to fill-out the dataset (in order)
+     # n.b. this loop preserves variable order, needed for groupby.
+-    for k in datasets[0].variables:
+-        if k in concat_over:
+-            try:
+-                vars = ensure_common_dims([ds.variables[k] for ds in datasets])
+-            except KeyError:
+-                raise ValueError("%r is not present in all datasets." % k)
++    
++    # Determine which variables to concatenate based on join_vars
++    if join_vars == "inner":
++        # Only concatenate variables present in all datasets
++        vars_to_concat = set.intersection(*[set(ds.variables) for ds in datasets]) & concat_over
++    elif join_vars == "left":
++        # Only concatenate variables from the first dataset
++        vars_to_concat = set(datasets[0].variables) & concat_over
++    elif join_vars == "outer":
++        # Concatenate all variables that appear in concat_over
++        vars_to_concat = concat_over
++    elif join_vars == "exact":
++        # Current behavior - expect all variables to be present
++        vars_to_concat = concat_over
++    
++    for k in vars_to_concat:
++        if k in datasets[0].variables:  # Start with variables from first dataset for ordering
++            if join_vars == "exact":
++                # Original behavior - expect variable in all datasets
++                try:
++                    vars = ensure_common_dims([ds.variables[k] for ds in datasets])
++                except KeyError:
++                    raise ValueError("%r is not present in all datasets." % k)
++            else:
++                # Handle missing variables for other join_vars modes
++                vars_list = []
++                for ds in datasets:
++                    if k in ds.variables:
++                        vars_list.append(ds.variables[k])
++                    elif join_vars in ["outer", "left"]:
++                        # Create a variable filled with NaN for missing variables
++                        # Find a template from other datasets
++                        template_var = None
++                        for other_ds in datasets:
++                            if k in other_ds.variables:
++                                template_var = other_ds.variables[k]
++                                break
++                        if template_var is not None:
++                            # Create a variable with the same dims and dtype but filled with NaN
++                            # Use the current dataset's dimension sizes, not the template's
++                            shape = tuple(ds.dims.get(d, template_var.sizes[d]) for d in template_var.dims)
++                            if np.issubdtype(template_var.dtype, np.floating):
++                                data = np.full(shape, np.nan, dtype=template_var.dtype)
++                            elif np.issubdtype(template_var.dtype, np.integer):
++                                # For integer types, we need to use a float type to represent NaN
++                                data = np.full(shape, np.nan, dtype=np.float64)
++                            else:
++                                # For other types, use None or appropriate fill value
++                                data = np.full(shape, None, dtype=object)
++                            missing_var = Variable(template_var.dims, data, template_var.attrs)
++                            vars_list.append(missing_var)
++                    # For inner mode, we skip missing variables
++                
++                if vars_list:  # Only process if we have variables to concatenate
++                    vars = ensure_common_dims(vars_list)
++                else:
++                    continue
++            
+             combined = concat_vars(vars, dim, positions)
+             assert isinstance(combined, Variable)
+             result_vars[k] = combined
++    
++    # Handle variables that are not in the first dataset but should be included (for outer join)
++    if join_vars == "outer":
++        for k in concat_over:
++            if k not in result_vars and k not in datasets[0].variables:
++                # This variable exists in other datasets but not the first one
++                vars_list = []
++                template_var = None
++                
++                # First pass: find a template variable
++                for ds in datasets:
++                    if k in ds.variables:
++                        template_var = ds.variables[k]
++                        break
++                
++                # Second pass: create variables for all datasets
++                for ds in datasets:
++                    if k in ds.variables:
++                        vars_list.append(ds.variables[k])
++                    else:
++                        # Create NaN variable for missing data
++                        if template_var is not None:
++                            shape = tuple(ds.dims.get(d, template_var.sizes[d]) for d in template_var.dims)
++                            if np.issubdtype(template_var.dtype, np.floating):
++                                data = np.full(shape, np.nan, dtype=template_var.dtype)
++                            elif np.issubdtype(template_var.dtype, np.integer):
++                                # For integer types, we need to use a float type to represent NaN
++                                data = np.full(shape, np.nan, dtype=np.float64)
++                            else:
++                                # For other types, use None or appropriate fill value
++                                data = np.full(shape, None, dtype=object)
++                            missing_var = Variable(template_var.dims, data, template_var.attrs)
++                            vars_list.append(missing_var)
++                
++                if vars_list:
++                    vars = ensure_common_dims(vars_list)
++                    combined = concat_vars(vars, dim, positions)
++                    assert isinstance(combined, Variable)
++                    result_vars[k] = combined
+ 
+     result = Dataset(result_vars, attrs=result_attrs)
++    
++    # Filter coord_names based on join_vars parameter
++    if join_vars == "inner":
++        # Only include coordinates present in all datasets
++        all_vars = set.intersection(*[set(ds.variables) for ds in datasets])
++        coord_names = coord_names & all_vars & set(result.variables)
++    elif join_vars == "left":
++        # Only include coordinates from the first dataset
++        coord_names = coord_names & set(datasets[0].variables) & set(result.variables)
++    elif join_vars == "outer":
++        # For outer, include all coordinates that are in result
++        coord_names = coord_names & set(result.variables)
++    # For exact mode, don't filter coord_names - preserve original behavior
++    
+     absent_coord_names = coord_names - set(result.variables)
+     if absent_coord_names:
+         raise ValueError(
+@@ -394,6 +558,7 @@ def _dataarray_concat(
+     positions,
+     fill_value=dtypes.NA,
+     join="outer",
++    join_vars="exact",
+ ):
+     arrays = list(arrays)
+ 
+@@ -422,5 +587,6 @@ def _dataarray_concat(
+         positions,
+         fill_value=fill_value,
+         join=join,
++        join_vars=join_vars,
+     )
+     return arrays[0]._from_temp_dataset(ds, name)

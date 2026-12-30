@@ -1,0 +1,32 @@
+diff --git a/sympy/integrals/intpoly.py b/sympy/integrals/intpoly.py
+index fc72bd206f..8cb4df4477 100644
+--- a/sympy/integrals/intpoly.py
++++ b/sympy/integrals/intpoly.py
+@@ -569,7 +569,15 @@ def decompose(expr, separate=False):
+             degrees = [(sum(degree_list(monom, *symbols)), monom)
+                        for monom in expr.args]
+             if separate:
+-                return [monom[1] for monom in degrees]
++                # Sort by degree first, then by a deterministic key to ensure consistent ordering
++                # This prevents arbitrary order issues while maintaining compatibility
++                def sort_key(degree_monom_pair):
++                    degree, monom = degree_monom_pair
++                    # Use SymPy's sort_key for consistent ordering within same degree
++                    return (degree, monom.sort_key())
++                
++                sorted_degrees = sorted(degrees, key=sort_key)
++                return [monom[1] for monom in sorted_degrees]
+             else:
+                 for monom in degrees:
+                     degree, term = monom
+@@ -593,7 +601,9 @@ def decompose(expr, separate=False):
+         poly_dict[0] = expr
+ 
+     if separate:
+-        return list(poly_dict.values())
++        # Sort by degree first, then by SymPy's sort_key for deterministic order
++        sorted_items = sorted(poly_dict.items(), key=lambda x: (x[0], x[1].sort_key()))
++        return [item[1] for item in sorted_items]
+     return poly_dict
+ 
+ 

@@ -1,0 +1,23 @@
+diff --git a/sklearn/preprocessing/_encoders.py b/sklearn/preprocessing/_encoders.py
+index 1e05aba59..94aeb3f78 100644
+--- a/sklearn/preprocessing/_encoders.py
++++ b/sklearn/preprocessing/_encoders.py
+@@ -111,7 +111,17 @@ class _BaseEncoder(BaseEstimator, TransformerMixin):
+                     # removed later.
+                     X_mask[:, i] = valid_mask
+                     Xi = Xi.copy()
+-                    Xi[~valid_mask] = self.categories_[i][0]
++                    
++                    # Check if we need to convert to object dtype to avoid
++                    # string truncation when replacing unknown values
++                    replacement_value = self.categories_[i][0]
++                    if (np.issubdtype(Xi.dtype, np.str_) and 
++                        Xi.dtype != np.object and
++                        len(str(replacement_value)) > Xi.dtype.itemsize // 4):
++                        # Convert to object dtype to avoid truncation
++                        Xi = Xi.astype(object)
++                    
++                    Xi[~valid_mask] = replacement_value
+             _, encoded = _encode(Xi, self.categories_[i], encode=True)
+             X_int[:, i] = encoded
+ 

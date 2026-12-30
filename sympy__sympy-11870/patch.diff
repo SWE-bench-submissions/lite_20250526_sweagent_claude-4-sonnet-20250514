@@ -1,0 +1,175 @@
+diff --git a/sympy/simplify/trigsimp.py b/sympy/simplify/trigsimp.py
+index 34a3bab3fc..c335a89e0f 100644
+--- a/sympy/simplify/trigsimp.py
++++ b/sympy/simplify/trigsimp.py
+@@ -1063,6 +1063,160 @@ def __trigsimp(expr, deep=False):
+ #------------------- end of old trigsimp routines --------------------
+ 
+ 
++def _exp_to_trig(expr):
++    """
++    Convert exponential expressions to trigonometric functions.
++    
++    Recognizes patterns like:
++    - (exp(I*x) - exp(-I*x))/(2*I) -> sin(x)
++    - (exp(I*x) + exp(-I*x))/2 -> cos(x)
++    - I*(exp(-I*x) - exp(I*x))/2 -> sin(x)
++    - etc.
++    """
++    from sympy.simplify.simplify import bottom_up, simplify
++    
++    def _exp_to_trig_single(e):
++        if not e.has(exp):
++            return e
++            
++        # Try to use exptrigsimp for standard patterns, but only if the expression
++        # contains complex exponentials (with I)
++        if e.has(I):
++            result = exptrigsimp(e)
++            if result != e:
++                return result
++            
++        # Handle additional patterns that exptrigsimp might miss
++        if e.is_Add:
++            terms = e.as_ordered_terms()
++            
++            # Group exponential and non-exponential terms
++            exp_terms = []
++            other_terms = []
++            
++            for term in terms:
++                if term.has(exp):
++                    exp_terms.append(term)
++                else:
++                    other_terms.append(term)
++            
++            # If we have exponential terms, try to convert them
++            if len(exp_terms) >= 2:
++                # Try to find pairs of exponential terms that can be converted
++                converted_terms = []
++                remaining_exp_terms = exp_terms[:]
++                
++                i = 0
++                while i < len(remaining_exp_terms):
++                    found_pair = False
++                    t1 = remaining_exp_terms[i]
++                    
++                    # Extract coefficients and exponential parts for t1
++                    def extract_exp_parts(term):
++                        if term.is_Mul:
++                            coeff = S.One
++                            exp_part = None
++                            for factor in term.args:
++                                if isinstance(factor, exp):
++                                    exp_part = factor
++                                else:
++                                    coeff *= factor
++                            return coeff, exp_part
++                        elif isinstance(term, exp):
++                            return S.One, term
++                        else:
++                            return term, None
++                    
++                    c1, e1 = extract_exp_parts(t1)
++                    
++                    if e1 and isinstance(e1, exp):
++                        arg1 = e1.args[0]
++                        
++                        # Look for a matching term
++                        for j in range(i + 1, len(remaining_exp_terms)):
++                            t2 = remaining_exp_terms[j]
++                            c2, e2 = extract_exp_parts(t2)
++                            
++                            if e2 and isinstance(e2, exp):
++                                arg2 = e2.args[0]
++                                
++                                # Check for patterns: a*exp(I*x) + b*exp(-I*x)
++                                if arg1 == -arg2 and arg1.has(I):
++                                    # Extract the argument without I
++                                    if arg1.is_Mul and I in arg1.args:
++                                        x = arg1 / I
++                                        
++                                        if simplify(c1 + c2) == 0:  # c1 = -c2 (sin pattern)
++                                            coeff = c1 * 2 * I
++                                            converted_terms.append(coeff * sin(x))
++                                            remaining_exp_terms.pop(j)  # Remove t2
++                                            remaining_exp_terms.pop(i)  # Remove t1
++                                            found_pair = True
++                                            break
++                                        elif simplify(c1 - c2) == 0:  # c1 = c2 (cos pattern)
++                                            coeff = c1 * 2
++                                            converted_terms.append(coeff * cos(x))
++                                            remaining_exp_terms.pop(j)  # Remove t2
++                                            remaining_exp_terms.pop(i)  # Remove t1
++                                            found_pair = True
++                                            break
++                    
++                    if not found_pair:
++                        i += 1
++                
++                # If we converted some terms, reconstruct the expression
++                if converted_terms:
++                    all_terms = converted_terms + remaining_exp_terms + other_terms
++                    if len(all_terms) == 1:
++                        return all_terms[0]
++                    else:
++                        return Add(*all_terms)
++            
++            # Fallback: if we have exactly 2 terms, use the original logic
++            elif len(terms) == 2:
++                t1, t2 = terms
++                
++                # Extract coefficients and exponential parts
++                def extract_exp_parts(term):
++                    if term.is_Mul:
++                        coeff = S.One
++                        exp_part = None
++                        for factor in term.args:
++                            if isinstance(factor, exp):
++                                exp_part = factor
++                            else:
++                                coeff *= factor
++                        return coeff, exp_part
++                    elif isinstance(term, exp):
++                        return S.One, term
++                    else:
++                        return term, None
++                
++                c1, e1 = extract_exp_parts(t1)
++                c2, e2 = extract_exp_parts(t2)
++                
++                if e1 and e2 and isinstance(e1, exp) and isinstance(e2, exp):
++                    arg1 = e1.args[0]
++                    arg2 = e2.args[0]
++                    
++                    # Check for patterns: a*exp(I*x) + b*exp(-I*x)
++                    if arg1 == -arg2 and arg1.has(I):
++                        # Extract the argument without I
++                        if arg1.is_Mul and I in arg1.args:
++                            x = arg1 / I
++                            
++                            if simplify(c1 + c2) == 0:  # c1 = -c2
++                                coeff = c1 * 2 * I
++                                return coeff * sin(x)
++                            elif simplify(c1 - c2) == 0:  # c1 = c2  
++                                coeff = c1 * 2
++                                return coeff * cos(x)
++        
++        return e
++    
++    return bottom_up(expr, _exp_to_trig_single)
++
++
+ def futrig(e, **kwargs):
+     """Return simplified ``e`` using Fu-like transformations.
+     This is not the "Fu" algorithm. This is called by default
+@@ -1094,6 +1248,9 @@ def futrig(e, **kwargs):
+     if not e.args:
+         return e
+ 
++    # Convert exponential expressions to trigonometric functions first
++    e = _exp_to_trig(e)
++    
+     old = e
+     e = bottom_up(e, lambda x: _futrig(x, **kwargs))
+ 

@@ -1,0 +1,28 @@
+diff --git a/sympy/utilities/lambdify.py b/sympy/utilities/lambdify.py
+index f71bea25f5..cec161d513 100644
+--- a/sympy/utilities/lambdify.py
++++ b/sympy/utilities/lambdify.py
+@@ -738,6 +738,23 @@ def _preprocess(self, args, expr):
+                 dummy = Dummy()
+                 argstrs.append(self._argrepr(dummy))
+                 expr = self._subexpr(expr, {arg: dummy})
++            elif hasattr(arg, 'name'):
++                # Handle objects with name attribute (like MatrixSymbol)
++                argrep = self._argrepr(arg)
++
++                if dummify or not self._is_safe_ident(argrep):
++                    # Create appropriate dummy based on the argument type
++                    if hasattr(arg, 'shape'):
++                        # For MatrixSymbol and similar objects, create a MatrixSymbol with dummy name
++                        from sympy.matrices.expressions import MatrixSymbol
++                        dummy = MatrixSymbol(Dummy().name, *arg.shape)
++                    else:
++                        # For other objects with name attribute, use regular Dummy
++                        dummy = Dummy()
++                    argstrs.append(self._argrepr(dummy))
++                    expr = self._subexpr(expr, {arg: dummy})
++                else:
++                    argstrs.append(argrep)
+             else:
+                 argstrs.append(str(arg))
+ 

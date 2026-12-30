@@ -1,0 +1,31 @@
+diff --git a/requests/sessions.py b/requests/sessions.py
+index 425db22c..080589f5 100644
+--- a/requests/sessions.py
++++ b/requests/sessions.py
+@@ -86,6 +86,8 @@ class SessionRedirectMixin(object):
+         """Receives a Response. Returns a generator of Responses."""
+ 
+         i = 0
++        # Track the current method across redirects
++        current_method = req.method
+ 
+         while resp.is_redirect:
+             prepared_request = req.copy()
+@@ -99,7 +101,7 @@ class SessionRedirectMixin(object):
+             resp.close()
+ 
+             url = resp.headers['location']
+-            method = req.method
++            method = current_method
+ 
+             # Handle redirection without scheme (see: RFC 1808 Section 4)
+             if url.startswith('//'):
+@@ -136,6 +138,8 @@ class SessionRedirectMixin(object):
+                 method = 'GET'
+ 
+             prepared_request.method = method
++            # Update current method for next iteration
++            current_method = method
+ 
+             # https://github.com/kennethreitz/requests/issues/1084
+             if resp.status_code not in (codes.temporary, codes.resume):

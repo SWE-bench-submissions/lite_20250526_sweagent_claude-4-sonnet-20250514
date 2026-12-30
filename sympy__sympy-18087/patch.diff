@@ -1,0 +1,52 @@
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+index 612bc0bb69..4cdc6b34ba 100644
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -809,6 +809,34 @@ def f(rv):
+     return bottom_up(rv, f)
+ 
+ 
++def _contains_sqrt_trig_square(expr):
++    """Check if expression contains sqrt of a square of a trigonometric function.
++    
++    This is used to avoid incorrect simplification of expressions like
++    sqrt(sin(x)**2) which should not be simplified to sin(x) for complex x.
++    """
++    from sympy.functions.elementary.trigonometric import TrigonometricFunction
++    from sympy.functions.elementary.hyperbolic import HyperbolicFunction
++    
++    if expr.is_Pow and expr.exp == S.Half:
++        # Check if this is sqrt(trig_func**even_power)
++        base = expr.base
++        if base.is_Pow:
++            inner_base = base.base
++            inner_exp = base.exp
++            if (isinstance(inner_base, (TrigonometricFunction, HyperbolicFunction)) and
++                inner_exp.is_Integer and inner_exp % 2 == 0):
++                return True
++    
++    # Recursively check all subexpressions
++    if hasattr(expr, 'args'):
++        for arg in expr.args:
++            if _contains_sqrt_trig_square(arg):
++                return True
++    
++    return False
++
++
+ def TR10i(rv):
+     """Sum of products to function of sum.
+ 
+@@ -847,6 +875,12 @@ def do(rv, first=True):
+ 
+             if not rv.is_Add:
+                 return rv
++            
++            # Check if any argument contains sqrt of a square of a trig function
++            # If so, skip this transformation to avoid incorrect simplification
++            for arg in rv.args:
++                if _contains_sqrt_trig_square(arg):
++                    return rv
+ 
+             args = list(ordered(rv.args))
+             if len(args) != 2:

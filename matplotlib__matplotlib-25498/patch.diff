@@ -1,0 +1,39 @@
+diff --git a/lib/matplotlib/colorbar.py b/lib/matplotlib/colorbar.py
+index d3d53e3d98..93e89a9e1c 100644
+--- a/lib/matplotlib/colorbar.py
++++ b/lib/matplotlib/colorbar.py
+@@ -1102,8 +1102,32 @@ class Colorbar:
+ 
+         # transform from 0-1 to vmin-vmax:
+         if not self.norm.scaled():
+-            self.norm.vmin = 0
+-            self.norm.vmax = 1
++            # Try to autoscale using the mappable's data if available
++            if (hasattr(self.mappable, 'get_array') and 
++                self.mappable.get_array() is not None and
++                self.mappable.get_array().size > 0):
++                # Use the mappable's data range
++                array = self.mappable.get_array()
++                vmin, vmax = array.min(), array.max()
++                # For LogNorm, ensure vmin > 0
++                if (isinstance(self.norm, colors.LogNorm) and vmin <= 0):
++                    # Use a small positive value relative to the data range
++                    if vmax > 0:
++                        vmin = vmax * 1e-7
++                    else:
++                        # All data is negative or zero, use fallback range
++                        vmin = 1e-7
++                        vmax = 1
++                self.norm.vmin = vmin
++                self.norm.vmax = vmax
++            else:
++                # Fallback to default range, but handle LogNorm specially
++                if isinstance(self.norm, colors.LogNorm):
++                    self.norm.vmin = 1e-7
++                    self.norm.vmax = 1
++                else:
++                    self.norm.vmin = 0
++                    self.norm.vmax = 1
+         self.norm.vmin, self.norm.vmax = mtransforms.nonsingular(
+             self.norm.vmin, self.norm.vmax, expander=0.1)
+         if (not isinstance(self.norm, colors.BoundaryNorm) and

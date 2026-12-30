@@ -1,0 +1,108 @@
+diff --git a/setup.py b/setup.py
+index a427d5493..978e3d8e0 100644
+--- a/setup.py
++++ b/setup.py
+@@ -15,22 +15,22 @@ if sys.version_info < (3, 5):
+     sys.exit(1)
+ 
+ install_requires = [
+-    'sphinxcontrib-applehelp',
+-    'sphinxcontrib-devhelp',
++    'sphinxcontrib-applehelp<=1.0.7',
++    'sphinxcontrib-devhelp<=1.0.5',
+     'sphinxcontrib-jsmath',
+-    'sphinxcontrib-htmlhelp',
+-    'sphinxcontrib-serializinghtml',
+-    'sphinxcontrib-qthelp',
+-    'Jinja2>=2.3',
++    'sphinxcontrib-htmlhelp<=2.0.4',
++    'sphinxcontrib-serializinghtml<=1.1.9',
++    'sphinxcontrib-qthelp<=1.0.6',
++    'Jinja2<3.0',
+     'Pygments>=2.0',
+     'docutils>=0.12',
+     'snowballstemmer>=1.1',
+     'babel>=1.3',
+-    'alabaster>=0.7,<0.8',
++    'alabaster>=0.7,<0.7.12',
+     'imagesize',
+     'requests>=2.5.0',
+     'setuptools',
+-    'packaging',
++    'packaging', 'markupsafe<=2.0.1',
+ ]
+ 
+ extras_require = {
+diff --git a/sphinx/ext/autosummary/generate.py b/sphinx/ext/autosummary/generate.py
+index a57c73fb7..26c38efb8 100644
+--- a/sphinx/ext/autosummary/generate.py
++++ b/sphinx/ext/autosummary/generate.py
+@@ -246,7 +246,54 @@ def generate_autosummary_content(name: str, obj: Any, parent: Any,
+     ns.update(context)
+ 
+     if doc.objtype == 'module':
+-        ns['members'] = dir(obj)
++        # Filter members based on imported_members setting
++        all_members = []
++        for name in dir(obj):
++            try:
++                value = safe_getattr(obj, name)
++            except AttributeError:
++                continue
++            
++            # Get the documenter for this member to determine its type
++            member_doc = get_documenter(app, value, obj)
++            member_objtype = member_doc.objtype
++            value_module = getattr(value, '__module__', None)
++            
++            # Decide whether to include this member
++            include_member = False
++            
++            if imported_members:
++                # If imported_members is True, include everything
++                include_member = True
++            else:
++                # If imported_members is False, apply filtering logic
++                if member_objtype in ('function', 'class', 'exception'):
++                    # For functions, classes, exceptions: include only if defined in this module
++                    include_member = value_module == obj.__name__
++                elif member_objtype == 'module':
++                    # For modules: exclude (they are imported)
++                    include_member = False
++                elif member_objtype == 'data':
++                    # For data objects: include if they don't look like built-in attributes
++                    # and are not obviously imported modules
++                    if name.startswith('__') and name.endswith('__'):
++                        # Built-in attributes like __name__, __file__ - exclude
++                        include_member = False
++                    elif hasattr(value, '__file__') and hasattr(value, '__name__'):
++                        # Looks like a module - exclude
++                        include_member = False
++                    else:
++                        # Probably a local constant or variable - include
++                        include_member = True
++                else:
++                    # For other types: use the original logic
++                    include_member = value_module == obj.__name__
++            
++            if include_member:
++                all_members.append(name)
++        
++        ns['members'] = all_members
++        
+         ns['functions'], ns['all_functions'] = \
+             get_members(obj, {'function'}, imported=imported_members)
+         ns['classes'], ns['all_classes'] = \
+diff --git a/tox.ini b/tox.ini
+index d9f040544..bf39854b6 100644
+--- a/tox.ini
++++ b/tox.ini
+@@ -28,7 +28,7 @@ extras =
+ setenv =
+     PYTHONWARNINGS = all,ignore::ImportWarning:importlib._bootstrap_external,ignore::DeprecationWarning:site,ignore::DeprecationWarning:distutils
+ commands=
+-    pytest --durations 25 {posargs}
++    pytest -rA --durations 25 {posargs}
+ 
+ [testenv:flake8]
+ basepython = python3

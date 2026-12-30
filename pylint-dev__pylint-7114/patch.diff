@@ -1,0 +1,69 @@
+diff --git a/pylint/lint/expand_modules.py b/pylint/lint/expand_modules.py
+index 289e1afce..f54ff051b 100644
+--- a/pylint/lint/expand_modules.py
++++ b/pylint/lint/expand_modules.py
+@@ -80,7 +80,12 @@ def expand_modules(
+             something, ignore_list, ignore_list_re, ignore_list_paths_re
+         ):
+             continue
+-        module_path = get_python_path(something)
++        # For directories, we want the parent directory in the Python path
++        # so that files inside the directory can be resolved as package.module
++        if os.path.isdir(something):
++            module_path = get_python_path(os.path.dirname(something) or ".")
++        else:
++            module_path = get_python_path(something)
+         additional_search_path = [".", module_path] + path
+         if os.path.exists(something):
+             # this is a file or a directory
+@@ -122,22 +127,27 @@ def expand_modules(
+             is_namespace = modutils.is_namespace(spec)
+             is_directory = modutils.is_directory(spec)
+         if not is_namespace:
+-            result.append(
+-                {
+-                    "path": filepath,
+-                    "name": modname,
+-                    "isarg": True,
+-                    "basepath": filepath,
+-                    "basename": modname,
+-                }
+-            )
++            # Only add the main module if the file actually exists
++            if os.path.exists(filepath):
++                result.append(
++                    {
++                        "path": filepath,
++                        "name": modname,
++                        "isarg": True,
++                        "basepath": filepath,
++                        "basename": modname,
++                    }
++                )
+         has_init = (
+             not (modname.endswith(".__init__") or modname == "__init__")
+             and os.path.basename(filepath) == "__init__.py"
+         )
+         if has_init or is_namespace or is_directory:
++            # If the original input was a directory, we should list all files
++            # even if there's no __init__.py (for namespace packages or simple directories)
++            list_all_files = is_namespace or os.path.isdir(something)
+             for subfilepath in modutils.get_module_files(
+-                os.path.dirname(filepath), ignore_list, list_all=is_namespace
++                os.path.dirname(filepath), ignore_list, list_all=list_all_files
+             ):
+                 if filepath == subfilepath:
+                     continue
+@@ -146,8 +156,11 @@ def expand_modules(
+                 ) or _is_in_ignore_list_re(subfilepath, ignore_list_paths_re):
+                     continue
+ 
++                # If the original input was a directory, treat it as a namespace package
++                # for the purpose of computing module paths
++                treat_as_namespace = is_namespace or os.path.isdir(something)
+                 modpath = _modpath_from_file(
+-                    subfilepath, is_namespace, path=additional_search_path
++                    subfilepath, treat_as_namespace, path=additional_search_path
+                 )
+                 submodname = ".".join(modpath)
+                 result.append(

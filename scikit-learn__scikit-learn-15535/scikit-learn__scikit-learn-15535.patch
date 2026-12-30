@@ -1,0 +1,32 @@
+diff --git a/sympy/matrices/expressions/blockmatrix.py b/sympy/matrices/expressions/blockmatrix.py
+index 95302a05ca..e6e0abcdd3 100644
+--- a/sympy/matrices/expressions/blockmatrix.py
++++ b/sympy/matrices/expressions/blockmatrix.py
+@@ -164,7 +164,26 @@ def structurally_equal(self, other):
+     def _blockmul(self, other):
+         if (isinstance(other, BlockMatrix) and
+                 self.colblocksizes == other.rowblocksizes):
+-            return BlockMatrix(self.blocks*other.blocks)
++            # Perform the block multiplication
++            result_blocks = self.blocks*other.blocks
++            
++            # Convert any scalar Zero objects back to ZeroMatrix objects
++            # with appropriate dimensions
++            from sympy.core.numbers import Zero
++            fixed_blocks = []
++            for i in range(result_blocks.rows):
++                row = []
++                for j in range(result_blocks.cols):
++                    block = result_blocks[i, j]
++                    if isinstance(block, Zero):
++                        # Convert scalar zero to ZeroMatrix with appropriate dimensions
++                        rows = self.rowblocksizes[i]
++                        cols = other.colblocksizes[j]
++                        block = ZeroMatrix(rows, cols)
++                    row.append(block)
++                fixed_blocks.append(row)
++            
++            return BlockMatrix(fixed_blocks)
+ 
+         return self * other
+ 

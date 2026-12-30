@@ -1,0 +1,108 @@
+diff --git a/sympy/printing/pretty/pretty.py b/sympy/printing/pretty/pretty.py
+index 6d3cc05bd3..90f90239d6 100644
+--- a/sympy/printing/pretty/pretty.py
++++ b/sympy/printing/pretty/pretty.py
+@@ -56,10 +56,10 @@ def __init__(self, settings=None):
+ 
+     @property
+     def _use_unicode(self):
+-        if self._settings['use_unicode']:
+-            return True
+-        else:
++        if self._settings['use_unicode'] is None:
+             return pretty_use_unicode()
++        else:
++            return self._settings['use_unicode']
+ 
+     def doprint(self, expr):
+         return self._print(expr).render(**self._settings)
+@@ -490,11 +490,20 @@ def _print_Product(self, expr):
+         sign_height = 0
+ 
+         for lim in expr.limits:
+-            width = (func_height + 2) * 5 // 3 - 2
++            # Make the product symbol narrower - reduce width calculation
++            width = max(func_height // 2 + 3, 4)
+             sign_lines = []
+-            sign_lines.append(corner_chr + (horizontal_chr*width) + corner_chr)
+-            for i in range(func_height + 1):
+-                sign_lines.append(vertical_chr + (' '*width) + vertical_chr)
++            # Extend the top bar slightly for better appearance
++            if self._use_unicode:
++                sign_lines.append(horizontal_chr + corner_chr + (horizontal_chr*width) + corner_chr + horizontal_chr)
++            else:
++                sign_lines.append('_' + '_' + ('_'*width) + '_' + '_')
++            # Remove the extra empty line at the bottom by using func_height instead of func_height + 1
++            for i in range(func_height):
++                if self._use_unicode:
++                    sign_lines.append(' ' + vertical_chr + (' '*width) + vertical_chr + ' ')
++                else:
++                    sign_lines.append(' ' + '|' + (' '*width) + '|' + ' ')
+ 
+             pretty_sign = stringPict('')
+             pretty_sign = prettyForm(*pretty_sign.stack(*sign_lines))
+diff --git a/sympy/printing/pretty/tests/test_pretty.py b/sympy/printing/pretty/tests/test_pretty.py
+index cfaa65a7a2..f193afc0e2 100644
+--- a/sympy/printing/pretty/tests/test_pretty.py
++++ b/sympy/printing/pretty/tests/test_pretty.py
+@@ -2051,56 +2051,16 @@ def test_pretty_product():
+     f = symbols('f', cls=Function)
+     expr = Product(f((n/3)**2), (n, k**2, l))
+ 
+-    unicode_str = \
+-u("""\
+-    l           \n\
+-┬────────┬      \n\
+-│        │  ⎛ 2⎞\n\
+-│        │  ⎜n ⎟\n\
+-│        │ f⎜──⎟\n\
+-│        │  ⎝9 ⎠\n\
+-│        │      \n\
+-       2        \n\
+-  n = k         """)
+-    ascii_str = \
+-"""\
+-    l           \n\
+-__________      \n\
+-|        |  / 2\\\n\
+-|        |  |n |\n\
+-|        | f|--|\n\
+-|        |  \\9 /\n\
+-|        |      \n\
+-       2        \n\
+-  n = k         """
++    unicode_str = u'    l          \n─┬─────┬─      \n │     │   ⎛ 2⎞\n │     │   ⎜n ⎟\n │     │  f⎜──⎟\n │     │   ⎝9 ⎠\n       2       \n  n = k        '
++    ascii_str = '    l          \n_________      \n |     |   / 2\\\n |     |   |n |\n |     |  f|--|\n |     |   \\9 /\n       2       \n  n = k        '
+ 
+     assert pretty(expr) == ascii_str
+     assert upretty(expr) == unicode_str
+ 
+     expr = Product(f((n/3)**2), (n, k**2, l), (l, 1, m))
+ 
+-    unicode_str = \
+-u("""\
+-    m          l           \n\
+-┬────────┬ ┬────────┬      \n\
+-│        │ │        │  ⎛ 2⎞\n\
+-│        │ │        │  ⎜n ⎟\n\
+-│        │ │        │ f⎜──⎟\n\
+-│        │ │        │  ⎝9 ⎠\n\
+-│        │ │        │      \n\
+-  l = 1           2        \n\
+-             n = k         """)
+-    ascii_str = \
+-"""\
+-    m          l           \n\
+-__________ __________      \n\
+-|        | |        |  / 2\\\n\
+-|        | |        |  |n |\n\
+-|        | |        | f|--|\n\
+-|        | |        |  \\9 /\n\
+-|        | |        |      \n\
+-  l = 1           2        \n\
+-             n = k         """
++    unicode_str = u'    m         l          \n─┬─────┬─ ─┬─────┬─      \n │     │   │     │   ⎛ 2⎞\n │     │   │     │   ⎜n ⎟\n │     │   │     │  f⎜──⎟\n │     │   │     │   ⎝9 ⎠\n  l = 1          2       \n            n = k        '
++    ascii_str = '    m         l          \n_________ _________      \n |     |   |     |   / 2\\\n |     |   |     |   |n |\n |     |   |     |  f|--|\n |     |   |     |   \\9 /\n  l = 1          2       \n            n = k        '
+ 
+     assert pretty(expr) == ascii_str
+     assert upretty(expr) == unicode_str

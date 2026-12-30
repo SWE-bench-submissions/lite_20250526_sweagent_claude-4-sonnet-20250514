@@ -1,0 +1,69 @@
+diff --git a/src/_pytest/pathlib.py b/src/_pytest/pathlib.py
+index e43310ef0..9553149f7 100644
+--- a/src/_pytest/pathlib.py
++++ b/src/_pytest/pathlib.py
+@@ -524,6 +524,23 @@ def import_path(
+     if mode is ImportMode.importlib:
+         module_name = module_name_from_path(path, root)
+ 
++        # Check if the module is already loaded under a different name
++        # by comparing the file paths
++        for existing_name, existing_module in sys.modules.items():
++            if hasattr(existing_module, '__file__') and existing_module.__file__:
++                try:
++                    # Compare the resolved paths to handle symlinks and relative paths
++                    existing_path = Path(existing_module.__file__).resolve()
++                    target_path = path.resolve()
++                    if existing_path == target_path:
++                        # Module already loaded, add it under the new name too
++                        sys.modules[module_name] = existing_module
++                        insert_missing_modules(sys.modules, module_name)
++                        return existing_module
++                except (OSError, ValueError):
++                    # Skip if we can't resolve the path
++                    continue
++
+         for meta_importer in sys.meta_path:
+             spec = meta_importer.find_spec(module_name, [str(path.parent)])
+             if spec is not None:
+diff --git a/testing/test_pathlib.py b/testing/test_pathlib.py
+index c15a81ea1..3433135c1 100644
+--- a/testing/test_pathlib.py
++++ b/testing/test_pathlib.py
+@@ -298,13 +298,13 @@ class TestImportPath:
+         assert "_src" in sys.modules
+         assert "_src.tests" in sys.modules
+ 
+-    def test_importmode_twice_is_different_module(
++    def test_importmode_twice_is_same_module(
+         self, simple_module: Path, tmp_path: Path
+     ) -> None:
+-        """`importlib` mode always returns a new module."""
++        """`importlib` mode returns the same module when importing the same file."""
+         module1 = import_path(simple_module, mode="importlib", root=tmp_path)
+         module2 = import_path(simple_module, mode="importlib", root=tmp_path)
+-        assert module1 is not module2
++        assert module1 is module2
+ 
+     def test_no_meta_path_found(
+         self, simple_module: Path, monkeypatch: MonkeyPatch, tmp_path: Path
+@@ -315,13 +315,18 @@ class TestImportPath:
+         assert module.foo(2) == 42  # type: ignore[attr-defined]
+ 
+         # mode='importlib' fails if no spec is found to load the module
++        # and the module is not already loaded
+         import importlib.util
+ 
++        # Create a new module file that hasn't been loaded yet
++        new_module = tmp_path / "newmod.py"
++        new_module.write_text("def bar(x): return x + 10")
++        
+         monkeypatch.setattr(
+             importlib.util, "spec_from_file_location", lambda *args: None
+         )
+         with pytest.raises(ImportError):
+-            import_path(simple_module, mode="importlib", root=tmp_path)
++            import_path(new_module, mode="importlib", root=tmp_path)
+ 
+ 
+ def test_resolve_package_path(tmp_path: Path) -> None:

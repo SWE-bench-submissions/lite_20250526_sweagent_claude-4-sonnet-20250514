@@ -1,0 +1,45 @@
+diff --git a/seaborn/axisgrid.py b/seaborn/axisgrid.py
+index 75349099..2bc29e08 100644
+--- a/seaborn/axisgrid.py
++++ b/seaborn/axisgrid.py
+@@ -1304,7 +1304,28 @@ class PairGrid(Grid):
+         self._add_axis_labels()
+ 
+         # Sort out the hue variable
+-        self._hue_var = hue
++        # For MultiIndex columns, we need to store the actual column name
++        # that pandas resolves to, not just the string that was passed in
++        if hue is not None:
++            # Get the actual column name by finding it in the columns
++            # This handles the case where 'hue' becomes ('hue', '') in MultiIndex
++            if hasattr(data.columns, 'get_loc'):
++                try:
++                    # This will work for both regular and MultiIndex columns
++                    loc = data.columns.get_loc(hue)
++                    if isinstance(loc, slice):
++                        # For MultiIndex, get_loc might return a slice
++                        actual_hue_col = data.columns[loc][0]
++                    else:
++                        actual_hue_col = data.columns[loc]
++                    self._hue_var = actual_hue_col
++                except (KeyError, IndexError):
++                    # Fallback to original behavior
++                    self._hue_var = hue
++            else:
++                self._hue_var = hue
++        else:
++            self._hue_var = hue
+         if hue is None:
+             self.hue_names = hue_order = ["_nolegend_"]
+             self.hue_vals = pd.Series(["_nolegend_"] * len(data),
+@@ -1472,8 +1493,8 @@ class PairGrid(Grid):
+                 for ax in diag_axes[1:]:
+                     share_axis(diag_axes[0], ax, "y")
+ 
+-            self.diag_vars = np.array(diag_vars, np.object_)
+-            self.diag_axes = np.array(diag_axes, np.object_)
++            self.diag_vars = diag_vars
++            self.diag_axes = diag_axes
+ 
+         if "hue" not in signature(func).parameters:
+             return self._map_diag_iter_hue(func, **kwargs)

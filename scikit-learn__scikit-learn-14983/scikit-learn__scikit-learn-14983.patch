@@ -1,0 +1,102 @@
+diff --git a/sympy/printing/mathml.py b/sympy/printing/mathml.py
+index 1aa0ee01a2..a775e4b5c6 100644
+--- a/sympy/printing/mathml.py
++++ b/sympy/printing/mathml.py
+@@ -477,6 +477,23 @@ def _print_int(self, p):
+         dom_element.appendChild(self.dom.createTextNode(str(p)))
+         return dom_element
+ 
++    def _print_Indexed(self, e):
++        """Print an Indexed object as Content MathML using selector."""
++        x = self.dom.createElement('apply')
++        x.appendChild(self.dom.createElement('selector'))
++        x.appendChild(self._print(e.base))
++        for index in e.indices:
++            x.appendChild(self._print(index))
++        return x
++
++    def _print_IndexedBase(self, e):
++        """Print an IndexedBase object as Content MathML."""
++        # Create a ci element directly instead of using _print_Symbol
++        # which would use the mathml_tag method
++        ci = self.dom.createElement('ci')
++        ci.appendChild(self.dom.createTextNode(str(e)))
++        return ci
++
+ 
+ class MathMLPresentationPrinter(MathMLPrinterBase):
+     """Prints an expression to the Presentation MathML markup language.
+@@ -1189,6 +1206,35 @@ def _print_int(self, p):
+         dom_element.appendChild(self.dom.createTextNode(str(p)))
+         return dom_element
+ 
++    def _print_Indexed(self, e):
++        """Print an Indexed object as Presentation MathML using msub/msubsup."""
++        if len(e.indices) == 1:
++            # Single index: use msub
++            x = self.dom.createElement('msub')
++            x.appendChild(self._print(e.base))
++            x.appendChild(self._print(e.indices[0]))
++            return x
++        else:
++            # Multiple indices: use mrow with comma-separated indices
++            x = self.dom.createElement('msub')
++            x.appendChild(self._print(e.base))
++            
++            # Create a row for multiple indices
++            indices_row = self.dom.createElement('mrow')
++            for i, index in enumerate(e.indices):
++                if i > 0:
++                    # Add comma separator
++                    mo = self.dom.createElement('mo')
++                    mo.appendChild(self.dom.createTextNode(','))
++                    indices_row.appendChild(mo)
++                indices_row.appendChild(self._print(index))
++            
++            x.appendChild(indices_row)
++            return x
++
++    def _print_IndexedBase(self, e):
++        """Print an IndexedBase object as Presentation MathML."""
++        return self._print_Symbol(e)
+ 
+     def _print_Integers(self, e):
+         x = self.dom.createElement('mi')
+diff --git a/sympy/printing/tests/test_mathml.py b/sympy/printing/tests/test_mathml.py
+index 74e09fb2b5..4cf215f06f 100644
+--- a/sympy/printing/tests/test_mathml.py
++++ b/sympy/printing/tests/test_mathml.py
+@@ -1139,3 +1139,33 @@ def test_print_random_symbol():
+     R = RandomSymbol(Symbol('R'))
+     assert mpp.doprint(R) == '<mi>R</mi>'
+     assert mp.doprint(R) == '<ci>R</ci>'
++
++
++def test_print_indexed():
++    from sympy.tensor.indexed import IndexedBase, Indexed
++    from sympy.abc import a, b, i, j
++    
++    # Test IndexedBase
++    A = IndexedBase('A')
++    assert mp.doprint(A) == '<ci>A</ci>'
++    assert mpp.doprint(A) == '<mi>A</mi>'
++    
++    # Test simple Indexed
++    indexed = A[i]
++    assert mp.doprint(indexed) == '<apply><selector/><ci>A</ci><ci>i</ci></apply>'
++    assert mpp.doprint(indexed) == '<msub><mi>A</mi><mi>i</mi></msub>'
++    
++    # Test multi-dimensional Indexed
++    indexed_multi = A[i, j]
++    assert mp.doprint(indexed_multi) == '<apply><selector/><ci>A</ci><ci>i</ci><ci>j</ci></apply>'
++    assert mpp.doprint(indexed_multi) == '<msub><mi>A</mi><mrow><mi>i</mi><mo>,</mo><mi>j</mi></mrow></msub>'
++    
++    # Test Indexed with symbol base
++    indexed_symbol = IndexedBase(a)[b]
++    assert mp.doprint(indexed_symbol) == '<apply><selector/><ci>a</ci><ci>b</ci></apply>'
++    assert mpp.doprint(indexed_symbol) == '<msub><mi>a</mi><mi>b</mi></msub>'
++    
++    # Test expression with Indexed objects
++    expr = A[i] + A[j]
++    expected_content = '<apply><plus/><apply><selector/><ci>A</ci><ci>i</ci></apply><apply><selector/><ci>A</ci><ci>j</ci></apply></apply>'
++    assert mp.doprint(expr) == expected_content

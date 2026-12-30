@@ -1,0 +1,104 @@
+diff --git a/src/_pytest/tmpdir.py b/src/_pytest/tmpdir.py
+index 29c7e19d7..e52313304 100644
+--- a/src/_pytest/tmpdir.py
++++ b/src/_pytest/tmpdir.py
+@@ -112,6 +112,8 @@ class TempPathFactory:
+             from_env = os.environ.get("PYTEST_DEBUG_TEMPROOT")
+             temproot = Path(from_env or tempfile.gettempdir()).resolve()
+             user = get_user() or "unknown"
++            # Sanitize the username to avoid issues with illegal characters in directory names
++            user = _sanitize_username(user)
+             # use a sub-directory in the temproot to speed-up
+             # make_numbered_dir() call
+             rootdir = temproot.joinpath(f"pytest-of-{user}")
+@@ -159,6 +161,26 @@ def get_user() -> Optional[str]:
+         return None
+ 
+ 
++def _sanitize_username(username: str) -> str:
++    """Sanitize username to be safe for use in directory names.
++    
++    Replaces characters that are illegal in directory names on various platforms
++    with underscores. This prevents issues when usernames contain characters like
++    backslashes (e.g., domain usernames on Windows).
++    """
++    # Characters that are illegal in directory names on Windows and other platforms
++    # Windows: \ / : * ? " < > |
++    # We also include some other potentially problematic characters
++    illegal_chars = r'<>:"/\|?*'
++    
++    # Replace illegal characters with underscores
++    sanitized = username
++    for char in illegal_chars:
++        sanitized = sanitized.replace(char, '_')
++    
++    return sanitized
++
++
+ def pytest_configure(config: Config) -> None:
+     """Create a TempdirFactory and attach it to the config object.
+ 
+diff --git a/testing/test_tmpdir.py b/testing/test_tmpdir.py
+index d123287aa..229ef69b6 100644
+--- a/testing/test_tmpdir.py
++++ b/testing/test_tmpdir.py
+@@ -22,6 +22,7 @@ from _pytest.pytester import Pytester
+ from _pytest.tmpdir import get_user
+ from _pytest.tmpdir import TempdirFactory
+ from _pytest.tmpdir import TempPathFactory
++from _pytest.tmpdir import _sanitize_username
+ 
+ 
+ def test_tmpdir_fixture(pytester: Pytester) -> None:
+@@ -445,3 +446,51 @@ def test_basetemp_with_read_only_files(pytester: Pytester) -> None:
+     # running a second time and ensure we don't crash
+     result = pytester.runpytest("--basetemp=tmp")
+     assert result.ret == 0
++
++
++def test_sanitize_username():
++    """Test username sanitization for directory names."""
++    # Test normal usernames (should be unchanged)
++    assert _sanitize_username("normal_user") == "normal_user"
++    assert _sanitize_username("user.name") == "user.name"
++    assert _sanitize_username("user-name") == "user-name"
++    assert _sanitize_username("user123") == "user123"
++    
++    # Test the main case from the issue: backslash in domain username
++    assert _sanitize_username("contoso\\john_doe") == "contoso_john_doe"
++    
++    # Test other illegal characters for directory names
++    assert _sanitize_username("user/name") == "user_name"
++    assert _sanitize_username("user:name") == "user_name"
++    assert _sanitize_username("user*name") == "user_name"
++    assert _sanitize_username("user?name") == "user_name"
++    assert _sanitize_username('user"name') == "user_name"
++    assert _sanitize_username("user<name") == "user_name"
++    assert _sanitize_username("user>name") == "user_name"
++    assert _sanitize_username("user|name") == "user_name"
++    
++    # Test multiple illegal characters
++    assert _sanitize_username("domain\\user:name") == "domain_user_name"
++    assert _sanitize_username("user<>name") == "user__name"
++    
++    # Test edge cases
++    assert _sanitize_username("") == ""
++    assert _sanitize_username("\\/:*?\"<>|") == "_________"
++
++
++def test_tmpdir_with_illegal_username(monkeypatch):
++    """Test that tmpdir creation works with usernames containing illegal characters."""
++    # Mock getpass.getuser to return a problematic username
++    def mock_getuser():
++        return "contoso\\john_doe"
++    
++    monkeypatch.setattr("getpass.getuser", mock_getuser)
++    
++    # Create a TempPathFactory and get basetemp
++    factory = TempPathFactory(given_basetemp=None, trace=lambda *args: None, _ispytest=True)
++    basetemp = factory.getbasetemp()
++    
++    # Verify the path was created successfully and contains sanitized username
++    assert basetemp.exists()
++    assert "contoso_john_doe" in str(basetemp)
++    assert "contoso\\john_doe" not in str(basetemp)

@@ -1,0 +1,53 @@
+diff --git a/sympy/geometry/util.py b/sympy/geometry/util.py
+index d32adc3066..777815e060 100644
+--- a/sympy/geometry/util.py
++++ b/sympy/geometry/util.py
+@@ -12,7 +12,7 @@
+ """
+ from __future__ import division, print_function
+ 
+-from sympy import Function, Symbol, solve
++from sympy import Function, Symbol, solve, Eq
+ from sympy.core.compatibility import (
+     is_sequence, range, string_types, ordered)
+ from sympy.core.containers import OrderedSet
+@@ -565,17 +565,36 @@ def idiff(eq, y, x, n=1):
+     sympy.core.function.diff: explicitly differentiates wrt symbols
+ 
+     """
++    # Handle Eq objects by converting to expression
++    if isinstance(eq, Eq):
++        eq = eq.lhs - eq.rhs
++    
+     if is_sequence(y):
+         dep = set(y)
+         y = y[0]
+     elif isinstance(y, Symbol):
+         dep = {y}
++    elif isinstance(y, Function):
++        # Handle function expressions like f(x)
++        dep = {y}
+     else:
+         raise ValueError("expecting x-dependent symbol(s) but got: %s" % y)
+ 
+-    f = dict([(s, Function(
+-        s.name)(x)) for s in eq.free_symbols if s != x and s in dep])
+-    dydx = Function(y.name)(x).diff(x)
++    # Create substitution dictionary for both Symbol and Function cases
++    f = {}
++    for s in eq.free_symbols:
++        if s != x and s in dep:
++            if isinstance(s, Symbol):
++                f[s] = Function(s.name)(x)
++            elif isinstance(s, Function):
++                f[s] = Function(s.func.__name__)(x)
++    
++    # Create derivative based on the type of y
++    if isinstance(y, Symbol):
++        dydx = Function(y.name)(x).diff(x)
++    elif isinstance(y, Function):
++        dydx = Function(y.func.__name__)(x).diff(x)
++    
+     eq = eq.subs(f)
+     derivs = {}
+     for i in range(n):

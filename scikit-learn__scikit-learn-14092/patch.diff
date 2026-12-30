@@ -1,0 +1,31 @@
+diff --git a/sklearn/utils/validation.py b/sklearn/utils/validation.py
+index 8747844e5..b420d3324 100644
+--- a/sklearn/utils/validation.py
++++ b/sklearn/utils/validation.py
+@@ -972,7 +972,25 @@ def check_scalar(x, name, target_type, min_val=None, max_val=None):
+         If the parameter's value violates the given bounds.
+     """
+ 
+-    if not isinstance(x, target_type):
++    # Map common types to their corresponding numbers abstract base classes
++    # to allow for more flexible type checking (e.g., numpy types)
++    type_mapping = {
++        int: numbers.Integral,
++        float: numbers.Real,
++    }
++    
++    # If target_type is a tuple, check each type in the tuple
++    if isinstance(target_type, tuple):
++        # Map each type in the tuple
++        mapped_types = []
++        for t in target_type:
++            mapped_types.append(type_mapping.get(t, t))
++        target_type_to_check = tuple(mapped_types)
++    else:
++        # Map single type
++        target_type_to_check = type_mapping.get(target_type, target_type)
++
++    if not isinstance(x, target_type_to_check):
+         raise TypeError('`{}` must be an instance of {}, not {}.'
+                         .format(name, target_type, type(x)))
+ 
